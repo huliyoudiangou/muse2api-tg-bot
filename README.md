@@ -121,10 +121,10 @@ Bot 可以直接把 Cookie 导入 Muse2API 账号池，不必手工打开管理�
 **文件夹导入**
 
 - Compose 默认把宿主机的 `./cookie-inbox` 以只读方式挂载到 Bot 容器的 `/cookie-inbox`。
-- 把导出的 `.txt` 或 `.json` 文件放进去。**文件名（去掉扩展名）就是账号标签**，建议重命名为易识别的名字（如 `muse-main.txt`）。
+- 把 Cookie 保存为 `.txt` 或 `.json` 文件放进去。**文件名（去掉扩展名）就是账号标签**，建议重命名为易识别的名字（如 `muse-main.txt`）。
 - Bot 启动时扫描一次；之后每 `COOKIE_SCAN_INTERVAL_SECONDS` 秒扫描一次（默认 60，设为 0 只扫描启动时）。放入文件后最多等待一个扫描周期；急用可私聊发送 `/cookies scan`。
 - 同一个文件内容变化后会自动更新同一个账号；删除文件不会删除账号。
-- 如果导出的文件名带时间戳，想覆盖更新同一个账号时请固定文件名（例如始终使用 `muse-main.txt`）；不同文件名会被当成不同账号新增。
+- 如果文件名带时间戳，想覆盖更新同一个账号时请固定文件名（例如始终使用 `muse-main.txt`）；不同文件名会被当成不同账号新增。
 - 每个账号只放一个文件；不要同时放同名的 `.txt` 和 `.json`（例如 `main.txt` 与 `main.json`），它们会被当成两个不同标签。
 - 要使用其他宿主机目录，在 `.env` 设置 `COOKIE_DIR_HOST`，例如：
   `COOKIE_DIR_HOST=D:/muse2api/cookie-inbox`
