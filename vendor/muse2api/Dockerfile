@@ -56,4 +56,4 @@ VOLUME ["/app/data"]
 EXPOSE 18610
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["python", "-m", "uvicorn", "app:app", "--host", "0.0.0.0", "--port", "18610"]
+CMD ["sh", "-c", "exec python -m uvicorn app:app --host 0.0.0.0 --port ${MUSE2API_PORT:-18610}"]

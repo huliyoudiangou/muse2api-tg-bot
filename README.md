@@ -402,7 +402,7 @@ TELEGRAM_LOCAL_MODE=true
   APT_MIRROR=https://mirrors.aliyun.com
   ```
 
-  也可在宿主机配置 Docker daemon 的 `registry-mirrors`。镜像源可用性取决于你的网络，请替换为实际可访问的地址。`vendor/muse2api/Dockerfile` 只为支持这些覆盖与弱网重试增加了 `PYTHON_BASE`、`APT_MIRROR` 构建参数和 apt 重试配置，其余业务代码保持上游 v1.6.18 原样。
+  也可在宿主机配置 Docker daemon 的 `registry-mirrors`。镜像源可用性取决于你的网络，请替换为实际可访问的地址。`vendor/muse2api/Dockerfile` 增加了 `PYTHON_BASE`、`APT_MIRROR` 构建参数、apt 重试配置，并让 uvicorn 监听 `MUSE2API_PORT`（默认 18610，Compose 覆盖为 10625）；其余业务代码保持上游 v1.6.18 原样。
 
 ## 群聊使用
 

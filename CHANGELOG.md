@@ -17,7 +17,8 @@
 - Added Docker registry/APT mirror build arguments, offline unit tests and CI.
 - Changed the bundled Muse2API default port from 18610 to 10625 (default
   `10625:10625`). `MUSE2API_HOST_PORT` and `MUSE2API_PORT` are now separately
-  configurable; the bot API base and healthcheck follow `MUSE2API_PORT`.
+  configurable; the Muse2API uvicorn command, bot API base and healthcheck follow
+  `MUSE2API_PORT`.
 - Added automatic Muse cookie import: a read-only `cookie-inbox/` folder is
   scanned at startup and periodically, and private-chat `.txt`/`.json` files or
   pasted cookie strings are imported via the Muse2API admin API. Imports are

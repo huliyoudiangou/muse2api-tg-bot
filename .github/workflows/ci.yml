@@ -40,3 +40,24 @@ jobs:
 
       - name: Build bot image
         run: docker build -t muse2api-tg-bot:ci .
+
+      - name: Build Muse2API image
+        run: docker build -t muse2api:ci ./vendor/muse2api
+
+      - name: Smoke test Muse2API on custom port
+        run: |
+          docker run -d --name muse2api-smoke \
+            -e MUSE2API_KEY=ci \
+            -e MUSE2API_PORT=10625 \
+            -p 18625:10625 \
+            muse2api:ci
+          trap 'docker rm -f muse2api-smoke' EXIT
+          for attempt in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:18625/healthz >/dev/null; then
+              echo "Muse2API healthz OK on 10625"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs muse2api-smoke
+          exit 1

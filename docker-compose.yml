@@ -34,7 +34,7 @@ services:
     ports:
       - "${MUSE2API_BIND:-127.0.0.1}:${MUSE2API_HOST_PORT:-10625}:${MUSE2API_PORT:-10625}"
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:$${MUSE2API_PORT}/healthz >/dev/null"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:${MUSE2API_PORT:-10625}/healthz >/dev/null"]
       interval: 15s
       timeout: 5s
       retries: 20
