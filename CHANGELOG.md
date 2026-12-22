@@ -25,3 +25,7 @@
   idempotent by label (add or update), tracked by cookie hash in SQLite, exposed
   through `/cookies` and `/cookies scan`, and can delete the Telegram message
   after a successful import.
+- Added an image-prompt output guard so Muse returns one image attachment instead
+  of avatar candidate choices. Image text-only/refusal failures now write
+  `debug-text-only.json` / `debug-refusal.json` to the Muse2API data volume for
+  DOM diagnosis.

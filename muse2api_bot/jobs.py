@@ -57,6 +57,17 @@ from .muse_client import (
 
 logger = logging.getLogger(__name__)
 
+# The bot delivers one image per job.  Muse's chat model sometimes responds to
+# an avatar request with several candidates and a question instead of an image
+# attachment; the image task then fails with "模型未生成媒体，仅返回文本".
+# Keep the model on the ordinary image-generation path so it returns one
+# attachment directly.
+IMAGE_PROMPT_GUARD = (
+    "\n\n[输出要求：这是普通图片生成/编辑任务，不是设置账号头像。"
+    "只生成并直接返回一张图片附件；不要生成多个候选，不要询问用户选择，"
+    "也不要提出替用户更换账号头像。]"
+)
+
 SleepFunction = Callable[[float], Awaitable[None]]
 
 
@@ -350,8 +361,11 @@ class JobManager:
         refs = job.get("refs") or []
         ref_payload = await build_reference_payload(refs, data_dir=self.settings.data_dir)
         params = job.get("params") or {}
+        prompt = job["prompt"]
+        if job["kind"] == JOB_KIND_IMAGE:
+            prompt = f"{prompt}{IMAGE_PROMPT_GUARD}"
         payload: dict[str, Any] = {
-            "prompt": job["prompt"],
+            "prompt": prompt,
             "model": params.get("model")
             or (self.settings.muse_image_model if job["kind"] == JOB_KIND_IMAGE else self.settings.muse_video_model),
         }

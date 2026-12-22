@@ -81,7 +81,8 @@ def image_api(calls: list[httpx.Request], *, task_id: str = "task_img_1") -> htt
         calls.append(request)
         if request.url.path == "/v1/images/tasks" and request.method == "POST":
             payload = json.loads(request.content)
-            assert payload["prompt"] == "一只猫"
+            assert payload["prompt"].startswith("一只猫")
+            assert "不要生成多个候选" in payload["prompt"]
             assert request.headers["Idempotency-Key"]
             return httpx.Response(202, json={"id": task_id, "status": "queued"})
         if request.url.path == f"/v1/images/tasks/{task_id}":

@@ -504,6 +504,14 @@ Cookie 可能已过期或缺少 `hatch_sess`。重新从浏览器导出全部 Co
 **任务状态停在处理中**
 先看 `/status` 和 `docker compose logs -f muse2api`。上游任务记录和 Bot 状态在重启后都会保留；Bot 重启恢复。若 Muse2API 重启，它自己的未完成内部任务会被标记失败，Bot 会显示错误。
 
+**生成头像/多候选图片时提示“模型未生成媒体，仅返回文本”**
+Muse 的对话模型有时会把头像请求当成“设置账号头像”，返回多个候选并询问选择，而不是直接给一张图片附件。Bot 已为图片任务附加“只生成并直接返回一张图片，不要生成多个候选”的输出要求。若仍然出现，请查看 Muse2API 数据卷中的调试文件，把 `atts`、`buttons`、`agentHtml` 的结构（可脱敏图片 URL）发给维护者；不要发送 Cookie：
+
+```bash
+docker compose exec muse2api ls -lt /app/data/debug-*.json
+docker compose cp muse2api:/app/data/debug-text-only.json ./debug-text-only.json
+```
+
 **图片/视频任务重复消耗额度吗**
 Bot 通过异步任务接口创建任务后只轮询，不会在轮询时重复提交。图片提交带幂等键；视频在提交阶段重启时选择不自动重试，避免重复消耗额度。
 
