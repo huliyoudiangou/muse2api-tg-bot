@@ -531,7 +531,11 @@ docker compose cp muse2api:/app/data/debug-text-only.json ./debug-text-only.json
 Bot 通过异步任务接口创建任务后只轮询，不会在轮询时重复提交。图片提交带幂等键；视频在提交阶段重启时选择不自动重试，避免重复消耗额度。
 
 **视频生成很慢**
-“已经开始生成了”“视频任务已提交”“做好后我直接把成品发你”等是进度通知，不是失败或成片。内置 Muse2API 会继续等真正的视频，明确拒绝、额度不足、服务故障仍按对应错误处理。`MUSE2API_VIDEO_TIMEOUT` 控制上游生成等待时间（默认 600 秒），`VIDEO_JOB_TIMEOUT_SECONDS` 控制 Bot 轮询上限（默认 3600 秒，建议留出上游排队时间）。如果经常超过 10 分钟，可在 `.env` 中设置 `MUSE2API_VIDEO_TIMEOUT=1200`，待当前任务结束后执行 `docker compose up -d --build`。只重建 Bot 不会更新内置 Muse2API；外接 API 需要单独修复。已失败的旧任务不会自动重试，请先到 Muse 查看成片，避免重复消耗额度。
+内置 Muse2API 收到“收到，16:9 横屏、6 秒，小猫钓鱼 — 直接生成。”或其他普通回复后会继续等本次视频，不再因为文字静止约 10 秒就判定失败。文字和封面都不算成片。明确失败、额度不足、服务故障或需要用户确认等情况仍会单独处理。
+
+- `MUSE2API_VIDEO_TIMEOUT` 控制生成等待时间（默认 600 秒）。经常超过 10 分钟时可改为 `1200`。`VIDEO_JOB_TIMEOUT_SECONDS` 控制 Bot 轮询上限（默认 3600 秒，需留出排队时间）。这两个超时不应与文字误判混为一谈。
+- 等正在执行的任务结束后更新代码，运行 `docker compose up -d --build`。只重建 Bot 不会更新内置 Muse2API。用 `docker compose exec -T muse2api grep -n 'def _video_text_is_terminal' /app/engine.py` 核对运行中的引擎。外接 API 需要单独更新。
+- 已失败的任务不会自动补发，请先到 Muse 查看成片，避免重复消耗额度。
 
 ## 开发与测试
 
@@ -540,7 +544,7 @@ Bot 通过异步任务接口创建任务后只轮询，不会在轮询时重复�
 ```bash
 python -m venv .venv
 . .venv/bin/activate  # Windows: .venv\Scripts\Activate.ps1
-pip install -r requirements-dev.txt
+pip install -r requirements-dev.txt -r vendor/muse2api/requirements.txt
 pytest -q
 ruff check .
 python vendor/muse2api/tests/test_video_late_attachment.py

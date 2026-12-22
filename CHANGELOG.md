@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Keep waiting for a real video after unfamiliar acknowledgements, including
+  “收到，16:9 横屏、6 秒，小猫钓鱼 — 直接生成。” A disappearing reply no longer
+  triggers a resend or a stale page-level error. Explicit failures and the
+  original deadline still apply. Image behavior is unchanged.
+- Added an offline delivery test using the bundled API, bot queue, video content
+  download and a simulated Telegram upload.
+
 ## 2.1.0
 
 - Restricted Telegram account management to private `COOKIE_ADMIN_USER_IDS`.

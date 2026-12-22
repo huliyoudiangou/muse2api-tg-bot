@@ -1599,6 +1599,7 @@ class MuseEngine:
         refusal_last, refusal_stable = "", 0
         quota_last, quota_stable = "", 0
         seen_stop = False
+        video_acknowledged = False
         previous_state = None
         last_activity = t_start
         progress_sent = 0
@@ -1708,6 +1709,12 @@ class MuseEngine:
             has_stop = bool(st.get("stop"))
             path = st.get("path") or ""
             seen_stop = seen_stop or has_stop
+            # A virtualized bubble can disappear during a long render. Once this
+            # turn is acknowledged, do not resend it or act on unrelated page text.
+            if expect == "video" and not video_acknowledged and (
+                    (cur_cnt > base_agent_cnt and cur_txt) or pending_card):
+                video_acknowledged = True
+                log.info("视频请求已有回复或视频卡片，继续等待成片（剩余时限 %.0f 秒）", max(0, deadline - time.time()))
             state = (cur_cnt, cur_txt, len(atts), has_stop, path)
             if previous_state is None or state != previous_state:
                 last_activity = time.time()
@@ -1726,7 +1733,7 @@ class MuseEngine:
 
             # COOL AI 2026-11-08：发出 25 秒后模型毫无回复、输入框里还留着附件 / 文字 = 这条消息没发出去。
             # 补点一次发送；60 秒仍没发出就报错，交给外层换号重试（以前要干等到总超时 10 分钟）。
-            if elapsed > 25.0 and cur_cnt == base_agent_cnt:
+            if not video_acknowledged and elapsed > 25.0 and cur_cnt == base_agent_cnt:
                 unsent = self._composer_unsent()
                 if unsent and not resent:
                     resent = True
@@ -1736,7 +1743,7 @@ class MuseEngine:
                     raise MuseGenerationError("提示词没有发出去（%s 仍在输入框里），终止等待并换号重试" % unsent)
 
             # A Stop button is also shown for messages never acknowledged by the gateway.
-            if elapsed > 30.0 and cur_cnt == base_agent_cnt and re.search(
+            if not video_acknowledged and elapsed > 30.0 and cur_cnt == base_agent_cnt and re.search(
                     r"Still sending|Delivery not confirmed|正在发送|未确认送达", tail, re.I):
                 raise MuseGenerationError(
                     "提示词未成功送达后端（Still sending / Delivery not confirmed），终止等待并重试")
@@ -1764,7 +1771,7 @@ class MuseEngine:
                 option_txt, option_stable = "", 0
 
             refusal_source = cur_txt if cur_cnt > base_agent_cnt else (
-                tail if seen_stop and not has_stop and elapsed > 20.0 else "")
+                tail if not video_acknowledged and seen_stop and not has_stop and elapsed > 20.0 else "")
             refusal = self._media_refusal_text(refusal_source, expect)
             if refusal and not has_stop and (cur_cnt > base_agent_cnt or len(atts) <= base_att_cnt):
                 if refusal == refusal_last:
@@ -1793,11 +1800,14 @@ class MuseEngine:
                 else:
                     quota_last, quota_stable = "", 0
 
-                # Media-status text can precede a real attachment; do not fail on it.
-                is_media_report = self._media_status_pending(cur_txt) or (
-                    pending_card and not self._media_service_busy(cur_txt)
-                    and not re.search(r"失败|无法|不能|不支持|未能|failed|unable|cannot", cur_txt, re.I))
-                if not is_media_report:
+                # Video rendering is asynchronous. A stable bubble with unknown wording
+                # is not evidence that the video job ended. Use the existing deadline;
+                # never restart it or submit another prompt on an acknowledgement.
+                if expect == "video":
+                    terminal = self._video_text_is_terminal(cur_txt, pending_card)
+                else:
+                    terminal = not self._media_status_pending(cur_txt)
+                if terminal:
                     if cur_txt == last_txt:
                         txt_stable += 1
                     else:
@@ -1821,7 +1831,7 @@ class MuseEngine:
             # Muse accepted the click but never created a thread. Requiring a completed
             # Stop-button lifecycle, an idle page, no messages/attachments and /thread/new
             # avoids treating ordinary long video rendering as failure.
-            if (expect == "video" and seen_stop and not has_stop
+            if (expect == "video" and not video_acknowledged and seen_stop and not has_stop
                     and path.rstrip("/").endswith("/thread/new")
                     and cur_cnt <= base_agent_cnt and len(atts) <= base_att_cnt
                     and elapsed >= 180.0 and time.time() - last_activity >= 90.0):
@@ -2008,6 +2018,41 @@ class MuseEngine:
                 r"\b(?:limit|quota)\s+(?:has\s+)?(?:reset|recovered|been restored)\b", clean, re.I):
             return False
         return bool(cls._QUOTA_EXHAUSTED_WEEKLY_RE.search(clean) or cls._QUOTA_EXHAUSTED_RE.search(clean))
+
+    @classmethod
+    def _video_text_is_terminal(cls, text: str, pending_card: bool) -> bool:
+        """Only a concrete failure or a turn requiring input ends a video wait.
+
+        The page can leave arbitrary acknowledgements on screen for minutes.
+        Do not infer completion, refusal or a need to retry from their wording.
+        Quota exhaustion and region refusals have separate checks in the waiter.
+        """
+        if cls._media_service_busy(text):
+            return True
+        if re.search(
+                r"(?:生成|渲染|制作|提交|上传|处理|交付|任务)[^。！？!?\n]{0,12}(?:失败|未成功|已取消|已中止)|"
+                r"(?:未能|不能|无法|没法|不支持|不允许|拒绝)(?:为你|继续|直接|帮你|再)?(?:生成|渲染|制作|交付|提供)(?:该|这(?:条|个|段)?)?(?:视频|影片|成片|短片)|"
+                r"(?:视频|影片|短片)(?:生成)?(?:功能|服务)?(?:暂时|目前)?(?:不可用|不支持|已取消|已中止)|"
+                r"(?<!还)(?<!尚)(?:没(?:有)?|未)生成(?:成功|出来)|(?:生成|制作|渲染)(?:不出|不了)|"
+                r"(?:无法|不能|未能|没法)(?:完成|继续)(?:这(?:一)?(?:个|条|次))?视频(?:生成|制作|渲染)|"
+                r"\b(?:video|clip|render|upload|generation)\b[^.\n]{0,32}\b(?:failed|cancelled|canceled|refused)\b|"
+                r"\b(?:failed to|cannot|can['’]t|could not|couldn['’]t|unable to)\s+(?:be\s+)?(?:generat|creat|render|deliver|upload)|"
+                r"\b(?:not|never|hasn['’]t|wasn['’]t|isn['’]t)\s+(?:(?:be|been|successfully)\s+){0,3}"
+                r"(?:generated|created|rendered|delivered)\b(?!\s+yet)|"
+                r"\bno (?:video|clip)\b[^.\n]{0,40}\b(?:generated|created|rendered)\b(?!\s+yet)",
+                text, re.I):
+            return True
+        if pending_card:
+            return False
+        # Explicit requests for a decision, or delivery of a script instead of a clip.
+        # A question mark alone (e.g. a quoted title) is not sufficient evidence.
+        return bool(re.search(
+            r"(?:需要我|是否要|是否已|要不要|请确认|你希望|你想|可以开始)[^。！？!?\n]{0,80}[?？]\s*$|"
+            r"\b(?:would you like me to|shall I|should I|do you want me to)\b[^?\n]{0,100}\?\s*$|"
+            r"(?:生成|撰写|制作)(?:了)?(?:视频)?(?:提示词|文案|脚本|分镜清单)|"
+            r"\b(?:generating|creating)\s+(?:(?:a|the|your|video)\s+){0,3}(?:prompt|script|plan|outline)\b|"
+            r"^(?:scheduled task\s*[:：]|定时任务\s*[:：])|你选一种处理方式[^。\n]{0,100}内置通道",
+            text, re.I))
 
     @classmethod
     def _media_status_pending(cls, text: str) -> bool:

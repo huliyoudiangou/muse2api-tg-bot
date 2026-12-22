@@ -17,6 +17,7 @@ def load_waiter(path):
     tree = ast.parse(Path(path).read_text(encoding="utf-8"))
     engine = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "MuseEngine")
     names = {"_wait_attachment", "_clean_model_text", "_media_refusal_text", "_media_status_pending",
+             "_video_text_is_terminal",
              "_media_service_busy", "_media_quota_exhausted", "_click_builtin_option", "_open_video_viewer"}
     methods = [n for n in engine.body if (isinstance(n, ast.FunctionDef) and n.name in names) or (
         isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and (
@@ -41,7 +42,7 @@ def load_waiter(path):
 
 
 def scenario(source, text, ready_at=25, timeout=90, later_text=None, stop_until=0, cover=False,
-             viewer=None, option_click="", wrapper=False, card=None, tail=None):
+             viewer=None, option_click="", wrapper=False, card=None, tail=None, hide_after=None):
     scope = load_waiter(source)
     clock = SimpleNamespace(now=0.0)
     def sleep(seconds):
@@ -49,6 +50,9 @@ def scenario(source, text, ready_at=25, timeout=90, later_text=None, stop_until=
     scope["time"] = SimpleNamespace(time=lambda: clock.now, sleep=sleep)
     waiter = scope["Waiter"]()
     def state(_script):
+        if hide_after is not None and clock.now >= hide_after:
+            return json.dumps({"cnt": 0, "txt": "", "stop": False, "path": "/thread/new",
+                               "tail": "Still sending\n视频没生成成功：该地区不支持视频生成。"})
         current = later_text[1] if later_text and clock.now >= later_text[0] else text
         return json.dumps({"cnt": 1, "txt": current, "tail": current if tail is None else tail,
                            "stop": clock.now < stop_until, "path": "/thread/fixture"})
@@ -154,6 +158,24 @@ def main():
     for notice, delay in zip(notices, [100, 450, 120, 80, 300]):
         v = scenario(source, notice, ready_at=delay, timeout=600, tail="上一轮：已达到上限")
         assert v["outcome"] == "video" and v["elapsed"] >= delay, v
+    direct = "收到，16:9 横屏、6 秒，小猫钓鱼 — 直接生成。"
+    # No progress vocabulary is required: the next bubble may also just be prose.
+    for reply in (direct, "好嘞，交给我吧。", "未提供参考图，直接生成。", "🎣🐈", "On it!",
+                  "素材里没有视频，按文字做。", "还没生成完，请稍等。", "视频还没生成出来，稍等。",
+                  "视频尚未生成成功，仍在处理中。", "这次不支持配音，先做无声版。",
+                  "The video is not ready yet.", "Aún estoy trabajando en ello."):
+        v = scenario(source, reply, ready_at=480, timeout=600)
+        assert v["outcome"] == "video" and v["elapsed"] >= 480, (reply, v)
+    v = scenario(source, direct, ready_at=540, timeout=600, later_text=(40, "就快啦，稍等。"))
+    assert v["outcome"] == "video" and v["vSrc"] == "blob:result" and v["elapsed"] >= 540, v
+    for cover in (False, True):
+        v = scenario(source, direct, ready_at=None, timeout=65, cover=cover)
+        assert v["outcome"] == "timeout" and 65 <= v["elapsed"] < 66, v
+    v = scenario(source, direct, ready_at=300, timeout=600, stop_until=3, hide_after=14)
+    assert v["outcome"] == "video" and v["elapsed"] >= 300, v
+    v = scenario(source, direct, ready_at=None, timeout=60, later_text=(16, "视频生成失败。"), cover=True)
+    assert v["outcome"] == "MuseModelRefusalError" and 16 <= v["elapsed"] < 30, v
+    print("PASS: novel acknowledgements, changing replies, delayed video and cover-only timeout")
     fishing = "已经开始生成了 — 16:9 横屏、6 秒的小猫钓鱼视频，纯文本全新生成。做好后我直接把成品发你。"
     for notice in (fishing, "我已经开始为你渲染视频了。", "视频任务已提交，正在排队。",
                    "做好后我直接把成品发你。", "视频已进入渲染队列。", "I've started generating your video."):
