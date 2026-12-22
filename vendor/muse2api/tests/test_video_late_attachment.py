@@ -54,6 +54,7 @@ def scenario(source, text, ready_at=25, timeout=90, later_text=None, stop_until=
                            "stop": clock.now < stop_until, "path": "/thread/fixture"})
     waiter.page = SimpleNamespace(js=state)
     waiter._scroll_bottom = lambda: None
+    waiter._debug_dump = lambda _tag: None
     def attachments():
         if ready_at is not None and clock.now >= ready_at:
             return [{"tid": "hatch-chat-attachment-presentation-video", "src": "blob:result",
@@ -153,6 +154,19 @@ def main():
     for notice, delay in zip(notices, [100, 450, 120, 80, 300]):
         v = scenario(source, notice, ready_at=delay, timeout=600, tail="上一轮：已达到上限")
         assert v["outcome"] == "video" and v["elapsed"] >= delay, v
+    fishing = "已经开始生成了 — 16:9 横屏、6 秒的小猫钓鱼视频，纯文本全新生成。做好后我直接把成品发你。"
+    for notice in (fishing, "我已经开始为你渲染视频了。", "视频任务已提交，正在排队。",
+                   "做好后我直接把成品发你。", "视频已进入渲染队列。", "I've started generating your video."):
+        v = scenario(source, notice, ready_at=480, timeout=600)
+        assert v["outcome"] == "video" and v["elapsed"] >= 480, (notice, v)
+    v = scenario(source, fishing, ready_at=None, timeout=60)
+    assert v["outcome"] == "timeout" and 60 <= v["elapsed"] < 61, v
+    for failure, expected in (("视频生成失败，请稍后再试。", "MuseModelRefusalError"),
+                              ("本周视频额度已耗尽。", "MuseQuotaExhaustedError"),
+                              ("视频服务暂时过载了（503）。", "MuseServiceBusyError")):
+        v = scenario(source, fishing, later_text=(40, failure), ready_at=None)
+        assert v["outcome"] == expected and 40 <= v["elapsed"] < 55, (failure, v)
+    print("PASS: delayed 480s video after acknowledgement, deadline and later failures")
     assert scenario(source, notices[0], ready_at=None)["outcome"] == "timeout"
     placeholder = {"tid": "hatch-chat-attachment-presentation-video", "src": ""}
     doc = {"tid": "hatch-chat-attachment-presentation-file", "src": "blob:brief"}
@@ -165,6 +179,10 @@ def main():
         ("需要我按这个方案生成视频吗？", "MuseModelRefusalError"),
         ("Scheduled task: generating your video", "MuseModelRefusalError"),
         ("视频生成失败。", "MuseModelRefusalError"),
+        ("已经开始生成视频提示词。", "MuseModelRefusalError"),
+        ("已经开始生成了，但任务随后失败了。", "MuseModelRefusalError"),
+        ("视频任务已提交，但生成不了成品。", "MuseModelRefusalError"),
+        ("已经开始生成了，需要我继续吗？", "MuseModelRefusalError"),
         ("Muse: You've reached your weekly video generation limit. Upgrade now to create more videos.", "MuseQuotaExhaustedError"),
         ("本周视频生成次数已达到上限", "MuseQuotaExhaustedError"),
     ]:

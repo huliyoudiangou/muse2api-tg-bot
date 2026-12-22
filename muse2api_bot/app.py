@@ -19,6 +19,7 @@ from aiogram.types import BotCommand, ErrorEvent, Update
 
 from . import __version__
 from .chat_service import ChatService
+from .concurrency import TaskLimiter
 from .config import ConfigError, Settings
 from .cookie_import import CookieImportService
 from .db import Database
@@ -215,8 +216,9 @@ async def run() -> None:
         except TelegramAPIError as exc:
             logger.warning("注册 Telegram 命令失败（不影响运行）：%s", exc)
 
-        chat_service = ChatService(settings, db, client, bot)
-        manager = JobManager(settings, db, client, bot)
+        limiter = TaskLimiter(settings.max_concurrent_tasks)
+        chat_service = ChatService(settings, db, client, bot, limiter=limiter)
+        manager = JobManager(settings, db, client, bot, limiter=limiter)
         await manager.start()
         if settings.cookie_scan_interval_seconds > 0:
             cookie_task = asyncio.create_task(cookie_service.run_periodic())
@@ -236,7 +238,7 @@ async def run() -> None:
                 bot_id=me.id,
             )
         )
-        dp.include_router(build_common_router(settings, db, client))
+        dp.include_router(build_common_router(settings, db, client, limiter=limiter))
         dp.include_router(build_generation_router(settings, db, manager))
         dp.include_router(build_cookie_router(settings, db, client, cookie_service))
         media_router, collector = build_media_router(
@@ -278,10 +280,15 @@ async def run() -> None:
             return True
 
         logger.info(
-            "Bot @%s is running (private-only=%s, allowlist=%s, local_bot_api=%s)",
+            "Bot @%s is running (group_chats=%s, group_allowlist=%s, allowlist=%s, "
+            "cookie_admins=%s, task_concurrency=%s, media_concurrency=%s, local_bot_api=%s)",
             me.username,
-            not settings.allow_group_chats,
+            settings.allow_group_chats,
+            len(settings.group_allowed_chat_ids),
             len(settings.allowed_user_ids),
+            len(settings.cookie_admin_ids),
+            limiter.limit,
+            min(limiter.limit, settings.max_inflight_jobs),
             settings.telegram_local_mode,
         )
         await dp.start_polling(

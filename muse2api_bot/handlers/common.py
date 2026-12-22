@@ -11,6 +11,7 @@ from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.types import CallbackQuery, Message
 
+from ..concurrency import TaskLimiter
 from ..config import Settings
 from ..constants import (
     DEFAULT_SYSTEM_PROMPT,
@@ -69,6 +70,8 @@ def build_common_router(
     settings: Settings,
     db: Database,
     client: MuseClient,
+    *,
+    limiter: TaskLimiter | None = None,
 ) -> Router:
     router = Router(name="common")
 
@@ -93,6 +96,7 @@ def build_common_router(
         await message.answer(
             format_help(
                 allowed_user_ids_count=len(settings.allowed_user_ids),
+                max_concurrent_tasks=settings.max_concurrent_tasks,
                 max_history=settings.max_history_messages,
             ),
             reply_markup=help_keyboard(),
@@ -113,7 +117,8 @@ def build_common_router(
     @router.message(Command("clear", "reset"))
     async def clear_command(message: Message) -> None:
         removed = await db.clear_history(int(message.chat.id))
-        await message.answer(f"🧹 已清空当前会话上下文（移除 {removed} 条消息）。\n设置和进行中的媒体任务不受影响。")
+        scope = "当前会话" if message.chat.type == "private" else "本群全部成员的对话"
+        await message.answer(f"🧹 已清空{scope}上下文（移除 {removed} 条消息）。\n设置和进行中的媒体任务不受影响。")
 
     @router.message(Command("system"))
     async def system_command(message: Message, command: CommandObject) -> None:
@@ -168,10 +173,7 @@ def build_common_router(
             lines.append(f"可用账号：{account_count}")
             lines.append(f"浏览器：{browser}")
             if account_count == 0:
-                lines.append(
-                    "提示：还没有启用账号。可把 Cookie 文件放入 Bot 的 Cookie 文件夹，"
-                    "或私聊发送 .txt / .json / Cookie 字符串；用 /cookies 查看状态。"
-                )
+                lines.append("提示：还没有启用账号，请联系部署者。账号管理员可私聊使用 /cookies 查看状态。")
         except MuseAPIError as exc:
             lines.append(f"账号检查：❌ {escape_html(exc.user_message())}")
 
@@ -186,17 +188,28 @@ def build_common_router(
             lines.append(f"Bot 媒体队列：{active} 个进行/等待中，其中本地排队 {queued} 个")
         except Exception:  # noqa: BLE001
             logger.exception("Could not read queue stats")
+
+        if limiter is not None:
+            lines.append(f"问答和媒体共用并发：{limiter.active}/{limiter.limit}，等待名额：{limiter.waiting}")
+            lines.append(f"媒体并发上限：{min(settings.max_inflight_jobs, limiter.limit)} 个")
         await message.answer("\n".join(lines), parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
     @router.message(Command("id"))
     async def id_command(message: Message) -> None:
         user_id = message.from_user.id if message.from_user else "未知"
-        await message.answer(
-            f"👤 Telegram 用户 ID：<code>{user_id}</code>\n"
-            f"💬 当前会话 ID：<code>{message.chat.id}</code>\n"
-            "把它加入 ALLOWED_USER_IDS 可授权该账号（仅私聊有效）。",
-            parse_mode=ParseMode.HTML,
-        )
+        chat_type = message.chat.type
+        lines = [
+            f"👤 Telegram 用户 ID：<code>{user_id}</code>",
+            f"💬 当前会话 ID：<code>{message.chat.id}</code>",
+        ]
+        if chat_type in {"group", "supergroup"}:
+            lines.append("将当前会话 ID 填入 <code>ALLOW_GROUP_IDS</code>，即可允许本群成员使用普通问答和生成。")
+        else:
+            lines.append(
+                "私聊用户 ID 可写入 <code>ALLOWED_USER_IDS</code>；"
+                "只有 <code>COOKIE_ADMIN_USER_IDS</code> 里的用户能导入 Cookie。"
+            )
+        await message.answer("\n".join(lines), parse_mode=ParseMode.HTML)
 
     @router.callback_query()
     async def callback_router(callback: CallbackQuery) -> None:
@@ -225,6 +238,7 @@ def build_common_router(
                 callback,
                 format_help(
                     allowed_user_ids_count=len(settings.allowed_user_ids),
+                    max_concurrent_tasks=settings.max_concurrent_tasks,
                     max_history=settings.max_history_messages,
                 ),
                 keyboard=help_keyboard(),

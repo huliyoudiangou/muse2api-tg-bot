@@ -2020,7 +2020,8 @@ class MuseEngine:
                 r"(?:scheduled\s+task|定时任务|自动重试|this message couldn['’]t be displayed)|"
                 r"(?:不支持|不允许|未获授权|违规|not allowed|not supported|refused)|"
                 r"(?:未|没(?:有)?|无法|不能|未能)[^。！？!?\n]{0,16}(?:生成|制作|提供|完成|交付)|"
-                r"(?:生成|制作|渲染|处理)[^。！？!?\n]{0,12}(?:失败|未成功)|"
+                r"(?:生成|制作|渲染|处理|提交|任务)[^。！？!?\n]{0,12}(?:失败|未成功|已取消|已中止)|"
+                r"(?:生成|制作|渲染)(?:了)?(?:不出|不了)|(?:生成|制作|渲染)的?(?:是)?(?:视频)?(?:分镜|方案|教程)|"
                 r"\b(?:not|never|hasn['’]t|wasn['’]t|isn['’]t)\s+(?:(?:be|been|successfully)\s+){0,3}"
                 r"(?:generated|created|completed|ready)|"
                 r"\b(?:no|without)\s+(?:video|clip|image|picture|animation)\b"
@@ -2031,9 +2032,11 @@ class MuseEngine:
                 text, re.I):
             return False
         return bool(re.search(
-            r"(?:正在|已开始|开始为你|已按|按(?:照)?\s*brief)[^。！？!?\n]{0,54}(?:生成|渲染|制作)|"
+            # Acknowledgements can be the only visible bubble for several minutes.
+            r"(?:正在|已(?:经)?开始|开始为你|已按|按(?:照)?\s*brief)[^。！？!?\n]{0,54}(?:生成|渲染|制作)|"
+            r"(?:视频|影片|短片)(?:生成|渲染)?(?:任务)?已(?:经)?(?:提交|启动|排队|进入(?:生成|渲染)?队列)|"
             r"^(?:收到[，,。]\s*)?(?:视频|影片|短片|图片|图像)?(?:生成|渲染)中(?:[，,。.!！…\s]|$)|"
-            r"(?:生成|渲染)(?:完成|好)?后[^。！？!?\n]{0,30}(?:交付|发给你|发送给你|返回成品)|"
+            r"(?:生成|渲染|制作|做)(?:完成|好)?后[^。！？!?\n]{0,30}(?:交付|发给你|发送给你|返回成品|(?:成品|视频|影片)发你)|"
             r"(?:视频|影片|图片|成品)(?:文件)?已(?:经)?(?:保存|附上)|"
             r"\b(?:generating|creating|rendering)\b[^.\n]{0,40}\b(?:video|image|clip|picture)\b|"
             r"\b(?:video|image|clip) (?:generation |rendering )?(?:has started|is underway|is in progress|is being rendered|has been saved)\b|"

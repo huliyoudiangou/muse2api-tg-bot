@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.1.0
+
+- Restricted Telegram account management to private `COOKIE_ADMIN_USER_IDS`.
+  Without this setting, only a one-person private allowlist grants access.
+- `ALLOW_GROUP_CHATS=true` and `ALLOW_GROUP_IDS` open selected groups to members
+  without opening private chats or group settings. SQLite now separates each
+  group member's conversation; existing private history is preserved.
+- Chat, vision, images and video share `MAX_CONCURRENT_TASKS` slots (default 2).
+  Questions wait up to `CHAT_QUEUE_TIMEOUT_SECONDS` (45 by default). Media stays
+  queued in SQLite until a slot opens. `/status` reports shared capacity.
+- Fixed premature video failure on Muse progress messages such as “已经开始生成了”.
+  Offline tests cover delayed delivery, timeout, refusal, overload and quota errors.
+
 ## 2.0.0
 
 - Initial public version targeting Muse2API v1.6.18.

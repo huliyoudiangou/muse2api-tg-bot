@@ -123,6 +123,55 @@ def test_cookie_import_settings(tmp_path) -> None:
         Settings.from_env(minimal_env(COOKIE_MAX_FILE_KB="0"))
 
 
+def test_cookie_admins_and_group_settings() -> None:
+    settings = Settings.from_env(minimal_env(ALLOWED_USER_IDS="1,2", COOKIE_ADMIN_USER_IDS="1"))
+    assert settings.cookie_admin_ids == frozenset({1})
+    assert settings.is_cookie_admin(1) is True
+    assert settings.is_cookie_admin(2) is False
+    assert settings.is_privileged(2) is True
+
+    fallback = Settings.from_env(minimal_env(ALLOWED_USER_IDS="5"))
+    assert fallback.cookie_admin_ids == frozenset({5})
+    friends = Settings.from_env(minimal_env(ALLOWED_USER_IDS="5,6"))
+    assert not friends.cookie_import_enabled
+    assert not friends.is_cookie_admin(6)
+    assert not friends.is_cookie_admin(None)
+
+    nobody = Settings.from_env(minimal_env())
+    assert nobody.cookie_admin_ids == frozenset()
+    assert nobody.cookie_import_enabled is False
+
+    groups = Settings.from_env(minimal_env(ALLOW_GROUP_CHATS="true", ALLOW_GROUP_IDS="-1001234, -1005678"))
+    assert groups.group_allowed_chat_ids == frozenset({-1001234, -1005678})
+
+    with pytest.raises(ConfigError, match="COOKIE_ADMIN_USER_IDS"):
+        Settings.from_env(minimal_env(ALLOWED_USER_IDS="1", COOKIE_ADMIN_USER_IDS="9"))
+    with pytest.raises(ConfigError, match="ALLOW_GROUP_CHATS"):
+        Settings.from_env(minimal_env(ALLOW_GROUP_IDS="-1001234"))
+    for bad in ("abc", "123", "0", ",,"):
+        with pytest.raises(ConfigError, match="ALLOW_GROUP_IDS"):
+            Settings.from_env(minimal_env(ALLOW_GROUP_CHATS="true", ALLOW_GROUP_IDS=bad))
+    with pytest.raises(ConfigError, match="COOKIE_ADMIN_USER_IDS"):
+        Settings.from_env(minimal_env(ALLOWED_USER_IDS="1", COOKIE_ADMIN_USER_IDS=",,"))
+
+
+def test_concurrency_defaults() -> None:
+    settings = Settings.from_env(minimal_env())
+    assert settings.max_concurrent_tasks == 2
+    assert settings.chat_queue_timeout_seconds == 45
+    assert settings.max_inflight_jobs == 2
+    assert settings.max_active_jobs_per_user == 2
+
+    tuned = Settings.from_env(minimal_env(MAX_CONCURRENT_TASKS="1", CHAT_QUEUE_TIMEOUT_SECONDS="0"))
+    assert tuned.max_concurrent_tasks == 1
+    assert tuned.chat_queue_timeout_seconds == 0
+
+    with pytest.raises(ConfigError):
+        Settings.from_env(minimal_env(MAX_CONCURRENT_TASKS="0"))
+    with pytest.raises(ConfigError):
+        Settings.from_env(minimal_env(CHAT_QUEUE_TIMEOUT_SECONDS="-1"))
+
+
 def test_log_level_validation() -> None:
     with pytest.raises(ConfigError):
         Settings.from_env(minimal_env(LOG_LEVEL="VERBOSE"))

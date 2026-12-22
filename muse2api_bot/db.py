@@ -29,7 +29,7 @@ from .constants import (
 )
 from .models import ChatSettings
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS chat_settings (
@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS chat_settings (
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     chat_id INTEGER NOT NULL,
+    member_id INTEGER NOT NULL DEFAULT 0,
     role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
     content TEXT NOT NULL,
     created_at REAL NOT NULL
@@ -166,6 +167,13 @@ class Database:
         await connection.execute("PRAGMA foreign_keys=ON")
         await connection.execute("PRAGMA busy_timeout=30000")
         await connection.executescript(_SCHEMA)
+        # Private chats keep member_id=0. Legacy shared group history must not
+        # become the personal context of any individual group member.
+        async with connection.execute("PRAGMA table_info(messages)") as cursor:
+            columns = {row["name"] for row in await cursor.fetchall()}
+        if "member_id" not in columns:
+            await connection.execute("ALTER TABLE messages ADD COLUMN member_id INTEGER NOT NULL DEFAULT 0")
+        await connection.execute("CREATE INDEX IF NOT EXISTS idx_messages_member ON messages(chat_id, member_id, id)")
         await connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         await connection.commit()
 
@@ -248,26 +256,28 @@ class Database:
     # ------------------------------------------------------------------
     # Conversation history
     # ------------------------------------------------------------------
-    async def add_message(self, chat_id: int, role: str, content: str, *, max_messages: int) -> None:
+    async def add_message(
+        self, chat_id: int, role: str, content: str, *, max_messages: int, member_id: int = 0
+    ) -> None:
         if role not in {"user", "assistant"}:
             raise ValueError("无效的消息角色")
         await self.connection.execute(
-            "INSERT INTO messages (chat_id, role, content, created_at) VALUES (?, ?, ?, ?)",
-            (chat_id, role, content, time.time()),
+            "INSERT INTO messages (chat_id, member_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
+            (chat_id, member_id, role, content, time.time()),
         )
         if max_messages > 0:
             await self.connection.execute(
-                "DELETE FROM messages WHERE chat_id = ? AND id NOT IN ("
-                "SELECT id FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT ?"
+                "DELETE FROM messages WHERE chat_id = ? AND member_id = ? AND id NOT IN ("
+                "SELECT id FROM messages WHERE chat_id = ? AND member_id = ? ORDER BY id DESC LIMIT ?"
                 ")",
-                (chat_id, chat_id, max_messages),
+                (chat_id, member_id, chat_id, member_id, max_messages),
             )
         await self.connection.commit()
 
-    async def get_history(self, chat_id: int, *, limit: int) -> list[dict[str, str]]:
+    async def get_history(self, chat_id: int, *, limit: int, member_id: int = 0) -> list[dict[str, str]]:
         cursor = await self.connection.execute(
-            "SELECT role, content FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT ?",
-            (chat_id, limit),
+            "SELECT role, content FROM messages WHERE chat_id = ? AND member_id = ? ORDER BY id DESC LIMIT ?",
+            (chat_id, member_id, limit),
         )
         rows = await cursor.fetchall()
         await cursor.close()

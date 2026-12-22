@@ -94,16 +94,12 @@ def format_welcome() -> str:
         "• 视频：<code>/vid 画面动作，10秒，9:16</code>\n"
         "• 参考图：直接发送图片并附上修改要求\n"
         "• 看图问答：发送图片，说明写 <code>/ask 这张图里是什么？</code>\n"
-        "• Cookie 导入：把文件放进 Cookie 文件夹，或私聊发送；<code>/cookies</code> 查看状态\n"
+        "• 群聊：用 <code>/ask 问题</code>、@Bot 或回复 Bot；请勿在群内发送 Cookie。\n"
     )
 
 
-def format_help(*, allowed_user_ids_count: int, max_history: int) -> str:
-    auth_note = (
-        f"当前已授权 {allowed_user_ids_count} 位用户。"
-        if allowed_user_ids_count
-        else "当前未设置用户白名单，任何找到机器人的人都可以使用。"
-    )
+def format_help(*, allowed_user_ids_count: int, max_history: int, max_concurrent_tasks: int = 2) -> str:
+    auth_note = "私聊仅限白名单用户。" if allowed_user_ids_count else "当前私聊未限制用户。"
     return (
         "📖 <b>使用说明</b>\n\n"
         "<b>对话</b>\n"
@@ -127,12 +123,11 @@ def format_help(*, allowed_user_ids_count: int, max_history: int) -> str:
         "• <code>/jobs</code> 查看最近任务，<code>/settings</code> 调整画幅、时长和参考视频模式。\n"
         "• <code>/status</code> 查看 Muse2API 状态，<code>/id</code> 查看自己的 Telegram ID。\n"
         f"• 当前上下文最多保留最近 {max_history} 条消息；设置以菜单显示为准。\n\n"
-        "<b>Cookie 导入</b>\n"
-        "• 把导出的 <code>.txt</code> / <code>.json</code> 放入服务器上的 Cookie 文件夹，"
-        "Bot 启动时和定时自动导入。\n"
-        "• 也可以私聊直接发送文件或 Cookie 字符串；文件名（去掉扩展名）就是账号标签。\n"
-        "• <code>/cookies</code> 查看状态，<code>/cookies scan</code> 立即扫描文件夹。\n"
-        "• Cookie 导入只支持私聊，且需要先设置 ALLOWED_USER_IDS。\n\n"
+        "<b>群聊与权限</b>\n"
+        "• 在获准使用的群中发送 <code>/ask 问题</code>、@Bot 或回复 Bot。对话历史按成员分开，回复全群可见。\n"
+        "• 群内的系统提示词、设置、清空全群上下文、任务列表和状态仅限授权管理员操作。\n"
+        "• <code>/cookies</code> 等账号管理操作只允许指定管理员私聊使用，切勿在群里发送 Cookie。\n"
+        f"• 问答、看图、生图和视频共用 {max_concurrent_tasks} 个并发名额。\n\n"
         f"{auth_note}"
     )
 

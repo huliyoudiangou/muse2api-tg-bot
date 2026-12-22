@@ -38,6 +38,7 @@ def build_chat_router(
         await chat_service.run(
             int(message.chat.id),
             prompt,
+            member_id=message.from_user.id if message.chat.type != "private" else 0,
             reply_to_message_id=message.message_id,
         )
 
@@ -67,6 +68,7 @@ def build_chat_router(
             await message.answer(
                 format_help(
                     allowed_user_ids_count=len(settings.allowed_user_ids),
+                    max_concurrent_tasks=settings.max_concurrent_tasks,
                     max_history=settings.max_history_messages,
                 ),
                 parse_mode=ParseMode.HTML,
@@ -100,6 +102,7 @@ def build_chat_router(
         await chat_service.run(
             chat_id,
             text,
+            member_id=message.from_user.id if message.chat.type != "private" else 0,
             reply_to_message_id=message.message_id,
         )
 

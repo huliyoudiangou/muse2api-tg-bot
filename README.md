@@ -14,7 +14,7 @@
 | 参考素材 | 单图 | 最多 10 个图片/视频/音频/PDF/Word，相册批处理 |
 | 上下文 | 内存保存，重启丢失 | SQLite 持久化上下文 + 流式回复 |
 | 生成任务 | 进程内线程，重启丢失 | SQLite 任务队列，重启恢复；图片幂等重试 |
-| 多用户 | 单 UID 白名单 | 用户白名单、每用户并发限制、群聊可选 |
+| 多用户 | 单 UID 白名单 | 用户白名单、独立 Cookie 管理员、全局并发上限、群聊可选 |
 | 交互 | 简单内联按钮 | 命令菜单、设置面板、任务列表、快捷帮助 |
 | 部署 | 手工装依赖/服务/HTTP 代理 | 自动构建 API + Bot，健康检查、数据卷、共享密钥 |
 | 本地 Bot API 大文件 | 无 | 可选本地 Bot API，突破云端 50 MB 上传限制 |
@@ -73,7 +73,7 @@ cd muse2api-tg-bot
 ```bash
 cp .env.example .env
 # 编辑 .env，至少填写 TELEGRAM_BOT_TOKEN
-# 如需通过 Telegram 导入 Cookie，必须填写 ALLOWED_USER_IDS
+# 建议把自己的 Telegram 数字 ID 同时写入 ALLOWED_USER_IDS 和 COOKIE_ADMIN_USER_IDS
 # 建议同时填写 MUSE2API_KEY
 docker compose up -d --build
 ```
@@ -139,7 +139,7 @@ Bot 可以直接把 Cookie 导入 Muse2API 账号池，不必手工打开管理�
 - 粘贴文本默认标签为 `tg-<你的 Telegram ID>`。
 - 也支持第一行 `# label: 名称`，或批量行 `标签 | cookie`。
 - 导入成功后默认删除含 Cookie 的 Telegram 消息（`COOKIE_DELETE_MESSAGE=true`），回复中只显示账号 ID、标签、Cookie 条数和状态，不显示 Cookie 值；不想删除可设为 `false`。
-- Cookie 相关操作（包括 `/cookies` 命令）仅支持私聊，且必须先设置 `ALLOWED_USER_IDS`；群聊不会处理 Cookie。文件夹扫描不依赖 Telegram 白名单，`ALLOWED_USER_IDS` 为空时启动/定时扫描仍会导入。
+- Cookie 相关操作（包括 `/cookies` 命令）仅支持私聊，且只允许 `COOKIE_ADMIN_USER_IDS` 中的用户（未设置时，仅当 `ALLOWED_USER_IDS` 只有一个 ID 才授权此人）；群聊不会处理 Cookie。这样群成员可以使用 Bot，但看不到账号标签，也不能用同名标签覆盖已有账号。文件夹扫描不依赖 Telegram 白名单，`ALLOWED_USER_IDS` 为空时启动/定时扫描仍会导入。
 - 同一个标签再次导入会更新已有账号，不会重复创建。
 
 **查看状态**
@@ -154,7 +154,7 @@ Bot 可以直接把 Cookie 导入 Muse2API 账号池，不必手工打开管理�
 
 1. 给 Bot 发 `/start`。
 2. 发 `/id` 获取自己的 Telegram 数字 ID。
-3. 将 ID 填入 `.env` 的 `ALLOWED_USER_IDS`，然后重建 Bot 容器：
+3. 将自己的 ID 填入 `.env` 的 `ALLOWED_USER_IDS`（如只想自己管 Cookie，也填入 `COOKIE_ADMIN_USER_IDS`），然后重建 Bot 容器：
 
 ```bash
 docker compose up -d --force-recreate tg-bot
@@ -289,7 +289,8 @@ docker compose up -d --force-recreate tg-bot
 ### 任务队列与重启恢复
 
 - 所有图片/视频任务保存在 SQLite 的 `jobs` 表；每个聊天会收到一条状态消息，完成后自动删除。
-- 每个用户默认最多 2 个进行中的媒体任务（`MAX_ACTIVE_JOBS_PER_USER`），全局默认最多 4 个并发任务、20 个活动任务。
+- 每个用户默认最多 2 个进行中或排队的媒体任务（`MAX_ACTIVE_JOBS_PER_USER`），全局最多 20 个活动媒体任务。
+- 问答、看图、生图和视频共用 `MAX_CONCURRENT_TASKS` 个名额（默认 2）。排队的问答超过 `CHAT_QUEUE_TIMEOUT_SECONDS` 后会提示稍后再问，媒体任务则保留在 SQLite 队列中。
 - 这些上限控制的是 Bot 侧追踪和发送，Muse2API 自身还有图片队列上限和并发上限。
 - Bot 重启后：
   - `queued` 任务继续排队；
@@ -329,8 +330,10 @@ TELEGRAM_LOCAL_MODE=true
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | 必填 | BotFather 提供的 Token；也兼容旧名 `TG_TOKEN` |
-| `ALLOWED_USER_IDS` | 空 | 逗号/空格分隔的数字 ID；空=任何人可用，但 Cookie 导入要求非空 |
-| `ALLOW_GROUP_CHATS` | `false` | 是否允许群/超级群中 @Bot 或回复 Bot 使用 |
+| `ALLOWED_USER_IDS` | 空 | 私聊白名单，同时授权群管理命令；空表示私聊开放，不授予群管理权限 |
+| `COOKIE_ADMIN_USER_IDS` | 空 | 私聊账号管理员；若配置了私聊白名单，管理员必须在其中。留空时仅兼容单人白名单，多人或无白名单则关闭 Telegram 账号管理 |
+| `ALLOW_GROUP_CHATS` | `false` | 是否接收群/超级群的指令、@ 提及和回复 |
+| `ALLOW_GROUP_IDS` | 空 | 指定开放给所有成员的群（负数 ID，逗号分隔），其他群不响应；留空时群内沿用私聊白名单 |
 | `TELEGRAM_PROXY` | 空 | 访问 Telegram 的 HTTP/SOCKS 代理；兼容 `TG_PROXY` |
 | `TELEGRAM_API_BASE` | `https://api.telegram.org` | 自建/本地 Bot API 地址 |
 | `TELEGRAM_LOCAL_MODE` | `false` | 使用本地 Bot API 的大文件模式 |
@@ -355,7 +358,9 @@ TELEGRAM_LOCAL_MODE=true
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `MAX_ACTIVE_JOBS_PER_USER` | `2` | 每用户同时活动媒体任务数 |
-| `MAX_INFLIGHT_JOBS` | `4` | Bot 进程侧并行处理任务数 |
+| `MAX_INFLIGHT_JOBS` | `2` | 全局同时处理的媒体任务数 |
+| `MAX_CONCURRENT_TASKS` | `2` | 跨群和私聊的共享并发上限，包含问答、看图、生图、视频 |
+| `CHAT_QUEUE_TIMEOUT_SECONDS` | `45` | 对话排队等待上限；超时提示稍后再问，不会堆积成长队列 |
 | `MAX_TOTAL_ACTIVE_JOBS` | `20` | 全局活动任务上限 |
 | `IMAGE_JOB_TIMEOUT_SECONDS` | `900` | Bot 等待图片任务的超时 |
 | `VIDEO_JOB_TIMEOUT_SECONDS` | `3600` | Bot 等待视频任务的超时 |
@@ -402,36 +407,43 @@ TELEGRAM_LOCAL_MODE=true
   APT_MIRROR=https://mirrors.aliyun.com
   ```
 
-  也可在宿主机配置 Docker daemon 的 `registry-mirrors`。镜像源可用性取决于你的网络，请替换为实际可访问的地址。`vendor/muse2api/Dockerfile` 增加了 `PYTHON_BASE`、`APT_MIRROR` 构建参数、apt 重试配置，并让 uvicorn 监听 `MUSE2API_PORT`（默认 18610，Compose 覆盖为 10625）；其余业务代码保持上游 v1.6.18 原样。
+  也可在宿主机配置 Docker daemon 的 `registry-mirrors`。镜像源可用性取决于你的网络，请替换为实际可访问的地址。`vendor/muse2api/Dockerfile` 增加了 `PYTHON_BASE`、`APT_MIRROR` 构建参数、apt 重试配置，并让 uvicorn 监听 `MUSE2API_PORT`（默认 18610，Compose 覆盖为 10625）。内置引擎基于 v1.6.18，另含视频进度识别修复和媒体诊断改动。
 
 ## 群聊使用
 
 默认 `ALLOW_GROUP_CHATS=false`，只允许私聊，避免误触发和上下文混杂。
 
-如果确实需要群聊：
+要让指定群的全体成员使用，同时只允许你自己私聊和管理账号，在 `.env` 中替换下面的示例 ID：
 
 ```dotenv
+ALLOWED_USER_IDS=123456789
+COOKIE_ADMIN_USER_IDS=123456789
 ALLOW_GROUP_CHATS=true
-ALLOWED_USER_IDS=你的ID,其他允许的用户ID
+ALLOW_GROUP_IDS=-1001234567890
+MAX_CONCURRENT_TASKS=2
+MAX_INFLIGHT_JOBS=2
+CHAT_QUEUE_TIMEOUT_SECONDS=45
 ```
 
-注意：
+不知道群 ID 时，先填自己的用户 ID，开启群聊，暂时留空 `ALLOW_GROUP_IDS`，重建 Bot。由你在群内发送 `/id@你的Bot用户名`，把回复中的**当前会话 ID**（含负号）填入 `ALLOW_GROUP_IDS`。多个群用英文逗号分隔。每次改完配置执行 `docker compose up -d --build tg-bot`。
 
-- 只有 @Bot、回复 Bot 的消息、以 `/` 开头的命令会被处理；普通群消息不会触发。
-- 群里的上下文、设置和任务按**群会话**共享，不是按成员隔离。
-- Telegram 群机器人默认开启隐私模式，可能无法收到相册中没有 @Bot 的后续图片；如需完整相册支持，需要在 BotFather 关闭隐私模式，或让每个成员单独发送素材。
-- 群聊里任何人都能读取任务和设置，请只用在你信任的群。
+- 指定群的成员可以发送 `/ask 问题`、`/img 描述`、`/vid 描述`、@Bot 或回复 Bot，不必逐个添加用户。其他群不响应。未指定群时，群内沿用私聊白名单，已有部署不会因升级自动开放给全群。
+- 群中不同成员的对话历史分开保存，同一人同一会话只允许一个待回复问题。旧版群共享历史不会混入个人上下文。群里的回复仍对所有人可见，设置按群共享，管理员执行 `/clear` 会清空本群所有成员的上下文。
+- 群管理命令和设置按钮只允许配置中明确授权的用户使用，并不读取 Telegram 群管理员身份。Cookie 管理只能由指定账号管理员私聊操作。不要在群里粘贴凭据。
+- 私聊、群聊、看图、生图和视频**合计**最多同时执行 2 个任务。例如已有 1 个视频和 1 个问答时，第 3 个问题排队，默认 45 秒未开始就提示稍后再问。该时限不会中断已经开始的任务；媒体任务在 SQLite 中排队。`MAX_INFLIGHT_JOBS` 只能进一步限制媒体并发，不会增加共享名额。
+- Telegram 隐私模式可能限制 @ 提及和相册的送达，优先使用 `/ask@你的Bot用户名 问题` 或回复 Bot。
 
 ## 安全建议
 
-1. **设置 `ALLOWED_USER_IDS`**。空列表意味着任何拿到 Bot 用户名的人都可以消耗你的 Muse 账号额度。
-2. **保护 `.env` 和数据卷**。Bot 使用 Muse2API 的管理级 Key；拿到它等于拿到管理面板权限。
-3. **不要把 `?key=` 放进浏览器地址栏**。管理面板请直接打开 `/admin` 再粘贴 Key。
-4. 管理面板默认只绑定 `127.0.0.1`；确需公网暴露时，务必加 HTTPS 反向代理和访问控制。
-5. `.env.example` 中的 `MUSE2API_KEY` 会被 Compose 显式传入。若使用管理面板的自动生成密钥，Bot 重启时会重新读取；轮换密钥后需要重启 Bot 才能生效。
-6. 若需要对外提供 API 给其他用户，建议使用 Muse2API 上游推荐的前置网关方案，为下游发放独立前置 Key，不要把本管理 Key 交给第三方。
-7. 生产环境建议设置 `DOCKER-USER`/防火墙规则，只让反向代理访问 10625（或你自定义的 `MUSE2API_HOST_PORT`）。
-8. **保护 Cookie 文件夹和 Telegram 消息**。`cookie-inbox/` 只读挂载并默认不进入 Git；导入成功的 Cookie 消息默认删除（`COOKIE_DELETE_MESSAGE=true`），但发送后仍可能留在 Telegram 服务器或对方设备上，请只在私聊中使用。
+1. **设置 `ALLOWED_USER_IDS`**。空列表意味着任何拿到 Bot 用户名的人都可以在私聊里消耗你的 Muse 账号额度。
+2. **把 Cookie 管理收紧到 `COOKIE_ADMIN_USER_IDS`**。这样群成员和普通用户可以使用 Bot，但看不到账号标签，也不能用同名标签覆盖你的 Cookie。
+3. **保护 `.env` 和数据卷**。Bot 使用 Muse2API 的管理级 Key；拿到它等于拿到管理面板权限。
+4. **不要把 `?key=` 放进浏览器地址栏**。管理面板请直接打开 `/admin` 再粘贴 Key。
+5. 管理面板默认只绑定 `127.0.0.1`；确需公网暴露时，务必加 HTTPS 反向代理和访问控制。
+6. `.env.example` 中的 `MUSE2API_KEY` 会被 Compose 显式传入。若使用管理面板的自动生成密钥，Bot 重启时会重新读取；轮换密钥后需要重启 Bot 才能生效。
+7. 若需要对外提供 API 给其他用户，建议使用 Muse2API 上游推荐的前置网关方案，为下游发放独立前置 Key，不要把本管理 Key 交给第三方。
+8. 生产环境建议设置 `DOCKER-USER`/防火墙规则，只让反向代理访问 10625（或你自定义的 `MUSE2API_HOST_PORT`）。
+9. **保护 Cookie 文件夹和 Telegram 消息**。`cookie-inbox/` 只读挂载并默认不进入 Git；导入成功的 Cookie 消息默认删除（`COOKIE_DELETE_MESSAGE=true`），但发送后仍可能留在 Telegram 服务器或对方设备上，请只在私聊中使用。
 
 ## 更新
 
@@ -490,7 +502,7 @@ docker compose start
 确认 `.env` 的 `COOKIE_DIR_HOST` 指向正确目录，文件是 `.txt` / `.json` / `.cookie`，且文件名不是隐藏文件。执行 `docker compose logs tg-bot | Select-String Cookie`（或 `grep Cookie`）查看扫描日志；私聊发送 `/cookies` 和 `/cookies scan` 查看文件数、解析错误和账号池。注意 Bot 只读取顶层文件，删除文件不会删除账号。
 
 **发送 Cookie 提示“只支持私聊”或“未授权”**
-Cookie 导入只允许在私聊中由 `ALLOWED_USER_IDS` 里的用户操作。先在 `.env` 设置你的 Telegram 数字 ID，重建 Bot；不要在群里发送 Cookie。
+Cookie 导入只允许在私聊中由 `COOKIE_ADMIN_USER_IDS` 里的用户操作（未设置时，仅当 `ALLOWED_USER_IDS` 只有一个 ID 才授权此人）。先在 `.env` 设置你的 Telegram 数字 ID，重建 Bot；不要在群里发送 Cookie。如果只把别人加入 `ALLOWED_USER_IDS`，他们可以使用 Bot，但不会获得 Cookie 导入权限。
 
 **Cookie 导入后仍无法生成**
 Cookie 可能已过期或缺少 `hatch_sess`。重新从浏览器导出全部 Cookie（至少包含 `hatch_sess`），覆盖 `cookie-inbox/` 里的同名文件，或再次私聊发送。到管理面板点击账号“测试”；`/cookies` 会显示 `核心齐全`、`已测试通过/未测试` 和是否“已禁用”。如果显示“已禁用”，请在管理面板启用该账号。
@@ -499,7 +511,10 @@ Cookie 可能已过期或缺少 `hatch_sess`。重新从浏览器导出全部 Co
 默认云端 Bot API 上限 50 MB。配置 `MUSE2API_PUBLIC_BASE` 获取下载链接，或部署本地 Telegram Bot API Server 并设置 `TELEGRAM_LOCAL_MODE=true`。参考素材单文件默认限制 20 MB，可通过变量提高，但云端 getFile 仍受 20 MB 限制。
 
 **群聊发消息没反应**
-确认 `ALLOW_GROUP_CHATS=true`，且消息是命令、回复 Bot 或 @Bot。若 Bot 开启隐私模式，普通消息不会被 Telegram 送达。
+确认 `ALLOW_GROUP_CHATS=true`，且消息是命令、回复 Bot 或 @Bot。若设置了 `ALLOW_GROUP_IDS`，群 ID 必须在里面（超级群是负数，可用 `/id` 查看）。若 Bot 开启隐私模式，普通消息不会被 Telegram 送达。
+
+**群成员提示“该命令仅管理员可用”**
+`/system`、`/settings`、`/clear`、`/jobs`、`/status` 和设置/任务菜单在群里只允许 `ALLOWED_USER_IDS` 或 `COOKIE_ADMIN_USER_IDS` 中明确列出的用户操作。管理员在群内打开的菜单或查询结果仍然全群可见。
 
 **任务状态停在处理中**
 先看 `/status` 和 `docker compose logs -f muse2api`。上游任务记录和 Bot 状态在重启后都会保留；Bot 重启恢复。若 Muse2API 重启，它自己的未完成内部任务会被标记失败，Bot 会显示错误。
@@ -516,7 +531,7 @@ docker compose cp muse2api:/app/data/debug-text-only.json ./debug-text-only.json
 Bot 通过异步任务接口创建任务后只轮询，不会在轮询时重复提交。图片提交带幂等键；视频在提交阶段重启时选择不自动重试，避免重复消耗额度。
 
 **视频生成很慢**
-视频在 Muse 网页端本来需要数分钟。Bot 会持续轮询到 `VIDEO_JOB_TIMEOUT_SECONDS`。不要通过重复发送同一请求来加速；请先看 `/jobs`。
+“已经开始生成了”“视频任务已提交”“做好后我直接把成品发你”等是进度通知，不是失败或成片。内置 Muse2API 会继续等真正的视频，明确拒绝、额度不足、服务故障仍按对应错误处理。`MUSE2API_VIDEO_TIMEOUT` 控制上游生成等待时间（默认 600 秒），`VIDEO_JOB_TIMEOUT_SECONDS` 控制 Bot 轮询上限（默认 3600 秒，建议留出上游排队时间）。如果经常超过 10 分钟，可在 `.env` 中设置 `MUSE2API_VIDEO_TIMEOUT=1200`，待当前任务结束后执行 `docker compose up -d --build`。只重建 Bot 不会更新内置 Muse2API；外接 API 需要单独修复。已失败的旧任务不会自动重试，请先到 Muse 查看成片，避免重复消耗额度。
 
 ## 开发与测试
 
@@ -528,9 +543,10 @@ python -m venv .venv
 pip install -r requirements-dev.txt
 pytest -q
 ruff check .
+python vendor/muse2api/tests/test_video_late_attachment.py
 ```
 
-测试不访问真实 Telegram、Muse 或 muse.ai，使用 `httpx.MockTransport` 和临时 SQLite。浏览器扩展不包含在本仓库中，仓库测试只覆盖 Python Bot。
+测试不访问真实 Telegram 或 Muse。Bot 使用模拟请求和临时 SQLite；视频等待测试用模拟时钟验证延迟出片、超时和明确失败。
 
 项目结构：
 
@@ -561,7 +577,8 @@ entrypoint.sh       # 读取共享密钥并降权运行
 
 - 只支持 Telegram Bot 的长轮询，一个 Bot Token 同时只能运行一个 Bot 实例。
 - 不支持在 Bot 内取消 Muse 服务端任务；目前只支持查看任务状态和限制任务数。
-- 群聊上下文按群共享；Bot 不做成员级隔离。
+- 群聊对话历史按群和成员分开，画幅、系统提示词、任务列表按群共享；在群里发送的内容仍对其他群员可见。
+- 所有成员共享全局并发上限（问答和媒体合计默认 2 个），不保证每人各有一个名额；实际并发还受上游账号和服务限制。
 - 图片问答的图片附件不会写入后续对话历史；后续追问若要继续引用图片，需要重新发送。
 - 视频上传受 Telegram 云端 Bot API 的 50 MB 限制；需要更大文件请使用本地 Bot API。
 - 不提供计费、配额、按用户隔离的 API Key 或 Webhook 管理。

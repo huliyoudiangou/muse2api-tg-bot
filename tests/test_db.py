@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 import time
 
 import pytest
@@ -11,6 +12,26 @@ from muse2api_bot.constants import (
     JOB_STATUS_SUBMITTING,
 )
 from muse2api_bot.db import Database
+
+
+async def test_upgrade_v2_history_is_preserved_without_leaking_to_group_members(tmp_path) -> None:
+    path = tmp_path / "bot.sqlite3"
+    old = sqlite3.connect(path)
+    old.executescript("""
+        CREATE TABLE messages (id INTEGER PRIMARY KEY, chat_id INTEGER, role TEXT, content TEXT, created_at REAL);
+        INSERT INTO messages VALUES (1, 123, 'user', 'private', 0), (2, -42, 'user', 'shared', 0);
+        PRAGMA user_version=2;
+    """)
+    old.close()
+    for _ in range(2):
+        db = Database(path)
+        await db.initialize()
+        try:
+            assert (await db.get_history(123, limit=1))[0]["content"] == "private"
+            assert await db.get_history(-42, limit=1, member_id=123) == []
+            assert (await db.get_history(-42, limit=1))[0]["content"] == "shared"
+        finally:
+            await db.close()
 
 
 @pytest.mark.asyncio

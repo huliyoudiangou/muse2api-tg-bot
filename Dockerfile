@@ -5,7 +5,7 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1
 
-ARG APP_VERSION=2.0.0
+ARG APP_VERSION=2.1.0
 LABEL org.opencontainers.image.title="muse2api-tg-bot" \
       org.opencontainers.image.version="${APP_VERSION}"
 

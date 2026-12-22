@@ -70,7 +70,13 @@ if [ -z "$api_key" ]; then
 fi
 
 if [ -z "$(read_env ALLOWED_USER_IDS)" ]; then
-    echo "提示：ALLOWED_USER_IDS 为空，任何人都可以使用机器人，且无法使用 Cookie 导入。建议先给 Bot 发 /id 获取自己的数字 ID 后填入 .env。" >&2
+    echo "提示：ALLOWED_USER_IDS 为空，任何人都可以私聊使用机器人。建议先发 /id 获取自己的数字 ID 后填入 .env。" >&2
+fi
+if [ -z "$(read_env COOKIE_ADMIN_USER_IDS)" ]; then
+    echo "提示：未设置 COOKIE_ADMIN_USER_IDS；仅当私聊白名单只有一人时，该用户可以管理 Cookie。" >&2
+fi
+if [ "$(read_env ALLOW_GROUP_CHATS)" = "true" ] && [ -z "$(read_env ALLOW_GROUP_IDS)" ]; then
+    echo "提示：群内沿用私聊白名单。要向指定群的全体成员开放，请在群中发 /id 并配置 ALLOW_GROUP_IDS。" >&2
 fi
 
 docker compose up -d --build

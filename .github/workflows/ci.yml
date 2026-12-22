@@ -32,6 +32,9 @@ jobs:
       - name: Tests
         run: pytest -q
 
+      - name: Check delayed video delivery and terminal errors
+        run: python vendor/muse2api/tests/test_video_late_attachment.py
+
       - name: Validate Compose
         env:
           TELEGRAM_BOT_TOKEN: "123456:ci-token"

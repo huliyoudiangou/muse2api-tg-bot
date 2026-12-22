@@ -81,7 +81,13 @@ if ([string]::IsNullOrWhiteSpace($apiKey)) {
 }
 
 if ([string]::IsNullOrWhiteSpace((Read-EnvValue "ALLOWED_USER_IDS"))) {
-    Write-Host "提示：ALLOWED_USER_IDS 为空，任何人都可以使用机器人，且无法使用 Cookie 导入。建议先给 Bot 发 /id 获取自己的数字 ID 后填入 .env。"
+    Write-Host "提示：ALLOWED_USER_IDS 为空，任何人都可以私聊使用机器人。建议先发 /id 获取自己的数字 ID 后填入 .env。"
+}
+if ([string]::IsNullOrWhiteSpace((Read-EnvValue "COOKIE_ADMIN_USER_IDS"))) {
+    Write-Host "提示：未设置 COOKIE_ADMIN_USER_IDS；仅当私聊白名单只有一人时，该用户可以管理 Cookie。"
+}
+if ((Read-EnvValue "ALLOW_GROUP_CHATS") -eq "true" -and [string]::IsNullOrWhiteSpace((Read-EnvValue "ALLOW_GROUP_IDS"))) {
+    Write-Host "提示：群内沿用私聊白名单。要向指定群的全体成员开放，请在群中发 /id 并配置 ALLOW_GROUP_IDS。"
 }
 
 docker compose up -d --build

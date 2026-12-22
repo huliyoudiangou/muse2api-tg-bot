@@ -199,6 +199,7 @@ def build_media_router(
             await chat_service.run(
                 batch.chat_id,
                 prompt or "请描述并分析这张图片。",
+                member_id=batch.user_id if batch.chat_type != "private" else 0,
                 image_data_uris=image_uris,
                 reply_to_message_id=batch.first_message_id,
             )

@@ -127,12 +127,12 @@ def build_cookie_router(
         if message.chat.type != "private":
             await message.answer("Cookie 相关操作只支持私聊，请勿在群里发送 Cookie。")
             return False
-        if not settings.allowed_user_ids:
-            await message.answer("为安全起见，请先在 .env 设置 ALLOWED_USER_IDS，再使用 Cookie 导入。")
+        if not settings.cookie_import_enabled:
+            await message.answer("未启用 Telegram 账号管理。请由部署者配置 COOKIE_ADMIN_USER_IDS。")
             return False
         user_id = message.from_user.id if message.from_user else None
-        if user_id is not None and user_id not in settings.allowed_user_ids:
-            await message.answer("⛔ 你不在 ALLOWED_USER_IDS 中，不能导入 Cookie。")
+        if not settings.is_cookie_admin(user_id):
+            await message.answer("⛔ 你不在 Cookie 管理员名单中，不能导入或查看 Cookie 状态。")
             return False
         return True
 

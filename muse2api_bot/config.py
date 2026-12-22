@@ -76,6 +76,30 @@ def _ids(value: str, name: str) -> frozenset[int]:
         if uid <= 0:
             raise ConfigError(f"{name} 不能包含非正数")
         result.add(uid)
+    if not result:
+        raise ConfigError(f"{name} 未包含有效用户 ID")
+    return frozenset(result)
+
+
+def _chat_ids(value: str, name: str) -> frozenset[int]:
+    """Parse group chat IDs. Supergroups legitimately use negative IDs."""
+
+    if not value.strip():
+        return frozenset()
+    result: set[int] = set()
+    for chunk in value.replace(";", ",").replace(" ", ",").split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        try:
+            chat_id = int(chunk)
+        except ValueError as exc:
+            raise ConfigError(f"{name} 必须是用逗号分隔的 Telegram 群组数字 ID") from exc
+        if chat_id >= 0:
+            raise ConfigError(f"{name} 必须填写负数群组 ID，不能填写个人 ID")
+        result.add(chat_id)
+    if not result:
+        raise ConfigError(f"{name} 未包含有效群组 ID")
     return frozenset(result)
 
 
@@ -120,7 +144,9 @@ class Settings:
 
     telegram_bot_token: str = field(repr=False)
     allowed_user_ids: frozenset[int] = frozenset()
+    cookie_admin_user_ids: frozenset[int] = frozenset()
     allow_group_chats: bool = False
+    group_allowed_chat_ids: frozenset[int] = frozenset()
     telegram_api_base: str = "https://api.telegram.org"
     telegram_local_mode: bool = False
     telegram_proxy: str | None = None
@@ -145,8 +171,10 @@ class Settings:
     max_history_messages: int = 40
     auto_intent: bool = True
     max_active_jobs_per_user: int = 2
-    max_inflight_jobs: int = 4
+    max_inflight_jobs: int = 2
     max_total_active_jobs: int = 20
+    max_concurrent_tasks: int = 2
+    chat_queue_timeout_seconds: int = 45
     job_retention_days: int = 30
     image_job_timeout_seconds: int = 900
     video_job_timeout_seconds: int = 3600
@@ -176,6 +204,31 @@ class Settings:
         return self.cookie_max_file_kb * 1024
 
     @property
+    def cookie_admin_ids(self) -> frozenset[int]:
+        """Users allowed to import and inspect Muse cookies.
+
+        Only an existing single-user deployment can omit the second variable.
+        """
+
+        if self.cookie_admin_user_ids:
+            return self.cookie_admin_user_ids
+        # Never silently turn a list of friends into account administrators.
+        return self.allowed_user_ids if len(self.allowed_user_ids) == 1 else frozenset()
+
+    @property
+    def cookie_import_enabled(self) -> bool:
+        return bool(self.cookie_admin_ids)
+
+    def is_privileged(self, user_id: int | None) -> bool:
+        """An open private chat is not an implicit grant of group admin rights."""
+        return user_id in self.allowed_user_ids or user_id in self.cookie_admin_user_ids
+
+    def is_cookie_admin(self, user_id: int | None) -> bool:
+        if user_id is None:
+            return False
+        return user_id in self.cookie_admin_ids
+
+    @property
     def api_root(self) -> str:
         return self.muse_api_base[:-3] if self.muse_api_base.endswith("/v1") else self.muse_api_base
 
@@ -200,6 +253,14 @@ class Settings:
 
         allowed_raw = _first(env, "ALLOWED_USER_IDS", "ALLOWED_UID")
         allowed = _ids(allowed_raw, "ALLOWED_USER_IDS")
+        cookie_admin_ids = _ids(
+            _first(env, "COOKIE_ADMIN_USER_IDS", "COOKIE_ADMIN_IDS"),
+            "COOKIE_ADMIN_USER_IDS",
+        )
+        group_chat_ids = _chat_ids(
+            _first(env, "ALLOW_GROUP_IDS", "GROUP_CHAT_IDS", "ALLOWED_GROUP_IDS"),
+            "ALLOW_GROUP_IDS",
+        )
 
         api_key_file_raw = _first(env, "MUSE_API_KEY_FILE")
         api_key_file = Path(api_key_file_raw).expanduser() if api_key_file_raw else None
@@ -263,7 +324,9 @@ class Settings:
         settings = cls(
             telegram_bot_token=token,
             allowed_user_ids=allowed,
+            cookie_admin_user_ids=cookie_admin_ids,
             allow_group_chats=_bool(_first(env, "ALLOW_GROUP_CHATS", default="false"), "ALLOW_GROUP_CHATS", False),
+            group_allowed_chat_ids=group_chat_ids,
             telegram_api_base=telegram_api_base,
             telegram_local_mode=local_mode,
             telegram_proxy=proxy,
@@ -317,9 +380,9 @@ class Settings:
                 maximum=20,
             ),
             max_inflight_jobs=_int(
-                _first(env, "MAX_INFLIGHT_JOBS", default="4"),
+                _first(env, "MAX_INFLIGHT_JOBS", default="2"),
                 "MAX_INFLIGHT_JOBS",
-                4,
+                2,
                 minimum=1,
                 maximum=20,
             ),
@@ -329,6 +392,20 @@ class Settings:
                 20,
                 minimum=1,
                 maximum=200,
+            ),
+            max_concurrent_tasks=_int(
+                _first(env, "MAX_CONCURRENT_TASKS", default="2"),
+                "MAX_CONCURRENT_TASKS",
+                2,
+                minimum=1,
+                maximum=20,
+            ),
+            chat_queue_timeout_seconds=_int(
+                _first(env, "CHAT_QUEUE_TIMEOUT_SECONDS", default="45"),
+                "CHAT_QUEUE_TIMEOUT_SECONDS",
+                45,
+                minimum=0,
+                maximum=600,
             ),
             job_retention_days=_int(
                 _first(env, "JOB_RETENTION_DAYS", default="30"),
@@ -390,4 +467,13 @@ class Settings:
             raise ConfigError("MAX_INFLIGHT_JOBS 不能大于 MAX_TOTAL_ACTIVE_JOBS")
         if settings.reference_file_limit_mb > 100:
             raise ConfigError("REFERENCE_FILE_LIMIT_MB 不能大于 100")
+        if settings.cookie_admin_user_ids and settings.allowed_user_ids:
+            missing = sorted(settings.cookie_admin_user_ids - settings.allowed_user_ids)
+            if missing:
+                listed = ", ".join(str(uid) for uid in missing)
+                raise ConfigError(
+                    f"COOKIE_ADMIN_USER_IDS 必须同时出现在 ALLOWED_USER_IDS 中，否则这些用户无法使用 Bot：{listed}"
+                )
+        if settings.group_allowed_chat_ids and not settings.allow_group_chats:
+            raise ConfigError("设置 ALLOW_GROUP_IDS 前请先设置 ALLOW_GROUP_CHATS=true")
         return settings

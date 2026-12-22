@@ -12,6 +12,7 @@ from aiogram.enums import ChatAction
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.types import Message
 
+from .concurrency import TaskLimiter
 from .config import Settings
 from .db import Database
 from .formatting import split_message, truncate
@@ -48,57 +49,124 @@ def build_chat_messages(
 
 
 class ChatService:
-    def __init__(self, settings: Settings, db: Database, client: MuseClient, bot: Bot) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        db: Database,
+        client: MuseClient,
+        bot: Bot,
+        limiter: TaskLimiter | None = None,
+    ) -> None:
         self.settings = settings
         self.db = db
         self.client = client
         self.bot = bot
-        self._locks: dict[int, asyncio.Lock] = {}
-
-    def lock_for(self, chat_id: int) -> asyncio.Lock:
-        lock = self._locks.get(chat_id)
-        if lock is None:
-            lock = asyncio.Lock()
-            self._locks[chat_id] = lock
-        return lock
+        self.limiter = limiter or TaskLimiter(settings.max_concurrent_tasks)
+        self._pending: set[tuple[int, int]] = set()
 
     async def run(
         self,
         chat_id: int,
         user_text: str,
         *,
+        member_id: int = 0,
         image_data_uris: list[str] | None = None,
         reply_to_message_id: int | None = None,
     ) -> bool:
-        lock = self.lock_for(chat_id)
-        if lock.locked():
+        key = (chat_id, member_id)
+        if key in self._pending:
             await self.bot.send_message(
                 chat_id=chat_id,
-                text="上一条对话还在生成中，请稍等片刻。",
+                text="你的上一条对话还在生成中或排队中，请稍等片刻。",
                 reply_to_message_id=reply_to_message_id,
                 disable_web_page_preview=True,
             )
             return False
 
-        async with lock:
-            await self._run_locked(
-                chat_id,
-                user_text,
-                image_data_uris=image_data_uris,
+        # Reserve the conversation before the first await, including time queued.
+        self._pending.add(key)
+        wait_notice: Message | None = None
+        try:
+            timeout = self.settings.chat_queue_timeout_seconds
+            if timeout and self.limiter.busy:
+                wait_notice = await self._wait_notice(chat_id, reply_to_message_id)
+            async with self.limiter.slot(timeout) as acquired:
+                if not acquired:
+                    await self._cancel_wait(chat_id, wait_notice, reply_to_message_id)
+                    wait_notice = None  # The edited timeout notice must stay visible.
+                    return False
+                if wait_notice is not None:
+                    await self._discard_notice(wait_notice)
+                    wait_notice = None
+                await self._run_locked(
+                    chat_id,
+                    user_text,
+                    member_id=member_id,
+                    image_data_uris=image_data_uris,
+                    reply_to_message_id=reply_to_message_id,
+                )
+                return True
+        finally:
+            self._pending.discard(key)
+            if wait_notice is not None:
+                await self._discard_notice(wait_notice)
+
+    async def _wait_notice(self, chat_id: int, reply_to_message_id: int | None) -> Message | None:
+        text = (
+            f"⏳ 当前任务并发已满（{self.limiter.limit} 个），你的问题已排队"
+            f"（最多等待 {self.settings.chat_queue_timeout_seconds} 秒）…"
+        )
+        try:
+            return await self.bot.send_message(
+                chat_id=chat_id,
+                text=text,
                 reply_to_message_id=reply_to_message_id,
+                disable_web_page_preview=True,
             )
-            return True
+        except TelegramAPIError:
+            return None
+
+    async def _cancel_wait(
+        self,
+        chat_id: int,
+        notice: Message | None,
+        reply_to_message_id: int | None,
+    ) -> None:
+        text = f"⏳ 当前任务并发已达上限（{self.limiter.limit} 个），你的问题还未开始处理，请稍后再问。"
+        if notice is not None:
+            try:
+                await notice.edit_text(text)
+                return
+            except TelegramAPIError:
+                pass
+        try:
+            await self.bot.send_message(
+                chat_id=chat_id,
+                text=text,
+                reply_to_message_id=reply_to_message_id,
+                disable_web_page_preview=True,
+            )
+        except TelegramAPIError:
+            logger.debug("Could not send chat queue notice")
+
+    @staticmethod
+    async def _discard_notice(notice: Message) -> None:
+        try:
+            await notice.delete()
+        except TelegramAPIError:
+            logger.debug("Could not delete chat queue notice")
 
     async def _run_locked(
         self,
         chat_id: int,
         user_text: str,
         *,
+        member_id: int,
         image_data_uris: list[str] | None,
         reply_to_message_id: int | None,
     ) -> None:
         chat = await self.db.get_chat_settings(chat_id)
-        history = await self.db.get_history(chat_id, limit=self.settings.max_history_messages)
+        history = await self.db.get_history(chat_id, member_id=member_id, limit=self.settings.max_history_messages)
         messages = build_chat_messages(
             system_prompt=chat.system_prompt,
             history=history,
@@ -147,12 +215,14 @@ class ChatService:
                 chat_id,
                 "user",
                 user_record or "（空消息）",
+                member_id=member_id,
                 max_messages=self.settings.max_history_messages,
             )
             await self.db.add_message(
                 chat_id,
                 "assistant",
                 final,
+                member_id=member_id,
                 max_messages=self.settings.max_history_messages,
             )
         except asyncio.CancelledError:

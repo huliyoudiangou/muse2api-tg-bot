@@ -25,6 +25,7 @@ from aiogram.exceptions import (
 )
 from aiogram.types import FSInputFile
 
+from .concurrency import TaskLimiter
 from .config import Settings
 from .constants import (
     JOB_KIND_IMAGE,
@@ -88,8 +89,10 @@ class JobManager:
         bot: Bot,
         *,
         sleep: SleepFunction = asyncio.sleep,
+        limiter: TaskLimiter | None = None,
     ) -> None:
         self.settings = settings
+        self.limiter = limiter or TaskLimiter(settings.max_concurrent_tasks)
         self.db = db
         self.client = client
         self.bot = bot
@@ -262,7 +265,7 @@ class JobManager:
                 raise
 
     async def _fill_slots(self) -> None:
-        while len(self._tasks) < self.settings.max_inflight_jobs and not self._closing:
+        while len(self._tasks) < min(self.settings.max_inflight_jobs, self.limiter.limit) and not self._closing:
             job: dict[str, Any] | None = None
             if self._resume_queue:
                 job_id = self._resume_queue.popleft()
@@ -277,15 +280,12 @@ class JobManager:
                 else:
                     continue
             else:
-                queued = await self.db.list_queued_jobs(limit=1)
-                if not queued:
-                    break
-                candidate = queued[0]
-                if not await self.db.claim_queued_job(candidate["id"]):
-                    continue
-                job = await self.db.get_job(candidate["id"])
+                # Workers waiting for a shared slot must remain queued in SQLite:
+                # a restart must not mistake an unsent video for a submitted one.
+                queued = await self.db.list_queued_jobs(limit=len(self._tasks) + 1)
+                job = next((item for item in queued if item["id"] not in self._tasks), None)
                 if not job:
-                    continue
+                    break
             self._start_job(job)
 
     def _start_job(self, job: dict[str, Any]) -> None:
@@ -293,12 +293,16 @@ class JobManager:
         if job_id in self._tasks:
             return
         self._last_status_edit.pop(job_id, None)
-        task = asyncio.create_task(self._run_job_wrapper(job_id), name=f"muse-job-{job_id}")
+        queued = job["status"] == JOB_STATUS_QUEUED
+        task = asyncio.create_task(self._run_job_wrapper(job_id, queued=queued), name=f"muse-job-{job_id}")
         self._tasks[job_id] = task
 
-    async def _run_job_wrapper(self, job_id: str) -> None:
+    async def _run_job_wrapper(self, job_id: str, *, queued: bool) -> None:
         try:
-            await self._run_job(job_id)
+            async with self.limiter.slot():
+                if queued and not await self.db.claim_queued_job(job_id):
+                    return
+                await self._run_job(job_id)
         except asyncio.CancelledError:
             raise
         except MuseAPIError as exc:
