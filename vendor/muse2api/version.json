@@ -1,0 +1,19 @@
+{
+  "version": "1.6.18",
+  "updated_at": "2026-12-22",
+  "repo": "https://github.com/czg86389-hub/muse2api",
+  "highlights": [
+    "1.6.18：修复视频仍在生成却被提前判定失败的问题。识别分段回复、延迟视频卡片和封面；仅收到真正的成片才成功，不在 420 秒时重复提交。",
+    "Docker 自动生成的密钥随 /app/data 持久化。旧版重建前请先在宿主机 .env 固定现有 MUSE2API_KEY；显式配置的密钥由部署环境管理。",
+    "区分周视频上限、剩余额度和文件大小限制。周额度耗尽时仅暂停视频调度，6 小时后允许复查，并不代表额度已恢复。修正重启后的 24 小时视频重复计数。",
+    "修复没有其他候选账号时重试卡住的问题；改善会话与输入框诊断，补充 OpenClaw 接入说明。",
+    "检查更新只读，请手动升级服务。浏览器扩展 1.0.3、油猴 1.1.2 不变；仍用旧版扩展的用户请在每个浏览器配置中分别升级。"
+  ],
+  "highlights_en": [
+    "1.6.18: Wait for a real video after progress messages, delayed cards or posters. No resubmission at 420 seconds.",
+    "Docker-generated keys persist in /app/data. Before recreating an older container, pin the existing MUSE2API_KEY in the host .env. Explicit keys are managed by the deployment.",
+    "Distinguish weekly video limits from remaining quota and file size notices. Only video scheduling pauses; a retry after six hours does not imply a reset. Fix duplicate 24-hour counts after restarts.",
+    "Stop waiting when there is no alternate account. Improve login and composer diagnostics and add OpenClaw guidance.",
+    "Read-only update checks; upgrade the service manually. Extension 1.0.3 and userscript 1.1.2 are unchanged. Update older extensions in every browser profile."
+  ]
+}

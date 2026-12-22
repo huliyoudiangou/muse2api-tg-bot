@@ -1,0 +1,39 @@
+# Runtime data
+/data/
+*.sqlite3
+*.sqlite3-*
+*.log
+/cookie-inbox/
+
+# Local config and secrets
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+/dist/
+
+# Local browser extensions (kept out of this repository)
+node_modules/
+/extension/
+/cookie-exporter/
+
+# Local reference checkouts used during development
+.ref/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

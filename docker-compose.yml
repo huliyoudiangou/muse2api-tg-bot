@@ -1,0 +1,105 @@
+name: muse2api-tg-bot
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  muse2api:
+    build:
+      context: ./vendor/muse2api
+      args:
+        BUILD_SHA: v1.6.18
+        PYTHON_BASE: ${MUSE2API_PYTHON_BASE:-python:3.11-slim-bookworm}
+        APT_MIRROR: ${APT_MIRROR:-}
+    image: muse2api:1.6.18
+    restart: unless-stopped
+    init: true
+    shm_size: "2gb"
+    environment:
+      MUSE2API_KEY: ${MUSE2API_KEY:-}
+      MUSE2API_HOST: 0.0.0.0
+      MUSE2API_PORT: 18610
+      MUSE2API_PUBLIC_BASE: ${MUSE2API_PUBLIC_BASE:-}
+      MUSE2API_CONCURRENCY: ${MUSE2API_CONCURRENCY:-2}
+      MUSE2API_IMAGE_TIMEOUT: ${MUSE2API_IMAGE_TIMEOUT:-240}
+      MUSE2API_VIDEO_TIMEOUT: ${MUSE2API_VIDEO_TIMEOUT:-600}
+      MUSE2API_CHAT_TIMEOUT: ${MUSE2API_CHAT_TIMEOUT:-300}
+      MUSE2API_MANAGED_DEPLOYMENT: "1"
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - muse2api_data:/app/data
+    ports:
+      - "${MUSE2API_BIND:-127.0.0.1}:${MUSE2API_HOST_PORT:-18610}:18610"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:18610/healthz >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 90s
+    logging: *default-logging
+    stop_grace_period: 20s
+
+  tg-bot:
+    build:
+      context: .
+      args:
+        APP_VERSION: "2.0.0"
+        PYTHON_BASE: ${BOT_PYTHON_BASE:-python:3.12-slim-bookworm}
+        APT_MIRROR: ${APT_MIRROR:-}
+    image: muse2api-tg-bot:local
+    restart: unless-stopped
+    depends_on:
+      muse2api:
+        condition: service_healthy
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?请复制 .env.example 为 .env 并设置 TELEGRAM_BOT_TOKEN}
+      ALLOWED_USER_IDS: ${ALLOWED_USER_IDS:-}
+      ALLOW_GROUP_CHATS: ${ALLOW_GROUP_CHATS:-false}
+      TELEGRAM_PROXY: ${TELEGRAM_PROXY:-}
+      TELEGRAM_API_BASE: ${TELEGRAM_API_BASE:-https://api.telegram.org}
+      TELEGRAM_LOCAL_MODE: ${TELEGRAM_LOCAL_MODE:-false}
+      TELEGRAM_DROP_PENDING_UPDATES: ${TELEGRAM_DROP_PENDING_UPDATES:-false}
+      TELEGRAM_REQUEST_TIMEOUT_SECONDS: ${TELEGRAM_REQUEST_TIMEOUT_SECONDS:-180}
+      MUSE_API_BASE: ${MUSE_API_BASE:-http://muse2api:18610/v1}
+      MUSE_API_KEY: ${MUSE2API_KEY:-}
+      MUSE_API_KEY_FILE: /muse2api-data/muse2api.key
+      MUSE_PUBLIC_BASE: ${MUSE_PUBLIC_BASE:-${MUSE2API_PUBLIC_BASE:-}}
+      MUSE_STARTUP_TIMEOUT_SECONDS: ${MUSE_STARTUP_TIMEOUT_SECONDS:-90}
+      MUSE_CHAT_MODEL: ${MUSE_CHAT_MODEL:-muse-spark}
+      MUSE_IMAGE_MODEL: ${MUSE_IMAGE_MODEL:-muse-image-2.0}
+      MUSE_VIDEO_MODEL: ${MUSE_VIDEO_MODEL:-muse-video-2.0}
+      BOT_DATA_DIR: /app/data
+      MAX_HISTORY_MESSAGES: ${MAX_HISTORY_MESSAGES:-40}
+      AUTO_INTENT: ${AUTO_INTENT:-true}
+      MAX_ACTIVE_JOBS_PER_USER: ${MAX_ACTIVE_JOBS_PER_USER:-2}
+      MAX_INFLIGHT_JOBS: ${MAX_INFLIGHT_JOBS:-4}
+      MAX_TOTAL_ACTIVE_JOBS: ${MAX_TOTAL_ACTIVE_JOBS:-20}
+      JOB_RETENTION_DAYS: ${JOB_RETENTION_DAYS:-30}
+      IMAGE_JOB_TIMEOUT_SECONDS: ${IMAGE_JOB_TIMEOUT_SECONDS:-900}
+      VIDEO_JOB_TIMEOUT_SECONDS: ${VIDEO_JOB_TIMEOUT_SECONDS:-3600}
+      IMAGE_POLL_INTERVAL_SECONDS: ${IMAGE_POLL_INTERVAL_SECONDS:-3}
+      VIDEO_POLL_INTERVAL_SECONDS: ${VIDEO_POLL_INTERVAL_SECONDS:-5}
+      STATUS_EDIT_INTERVAL_SECONDS: ${STATUS_EDIT_INTERVAL_SECONDS:-8}
+      MAX_REFERENCE_FILES: ${MAX_REFERENCE_FILES:-10}
+      REFERENCE_FILE_LIMIT_MB: ${REFERENCE_FILE_LIMIT_MB:-}
+      MAX_REFERENCE_TOTAL_MB: ${MAX_REFERENCE_TOTAL_MB:-60}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-}
+      COOKIE_DIR: /cookie-inbox
+      COOKIE_SCAN_INTERVAL_SECONDS: ${COOKIE_SCAN_INTERVAL_SECONDS:-60}
+      COOKIE_DELETE_MESSAGE: ${COOKIE_DELETE_MESSAGE:-true}
+      COOKIE_MAX_FILE_KB: ${COOKIE_MAX_FILE_KB:-256}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TZ: ${TZ:-Asia/Shanghai}
+    volumes:
+      - muse2api_data:/muse2api-data:ro
+      - bot_data:/app/data
+      - ${COOKIE_DIR_HOST:-./cookie-inbox}:/cookie-inbox:ro
+    logging: *default-logging
+    stop_grace_period: 20s
+
+volumes:
+  muse2api_data:
+  bot_data:

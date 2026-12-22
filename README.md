@@ -1,0 +1,567 @@
+# Muse2API Telegram Bot
+
+一个面向 **Muse2API v1.6.18** 的完整 Telegram 机器人：支持流式对话、异步生图、4–30 秒视频、视频编辑/续拍、多参考素材、持久化任务队列，并提供 **Muse2API + Bot 同仓库 docker compose 一键部署**。
+
+本项目的接口实现对齐上游 [czg86389-hub/muse2api](https://github.com/czg86389-hub/muse2api) 的最新异步接口，并吸收了 [zam1238/muse2api-tg-bot](https://github.com/zam1238/muse2api-tg-bot) 的中文交互思路。
+
+## 为什么比旧 Bot 更完善
+
+| 能力 | 旧 Bot | 本项目 |
+|---|---|---|
+| Muse2API 版本 | 按旧接口写死 | 当前内置 **v1.6.18**，并对齐其最新接口 |
+| 生图 | 同步请求，长耗时容易断 | `POST /v1/images/tasks` 异步任务 + 轮询 + `Idempotency-Key` |
+| 视频时长/画幅 | 3–15 秒、最多两种画幅 | 4–30 秒、6 种画幅、视频编辑/续拍 |
+| 参考素材 | 单图 | 最多 10 个图片/视频/音频/PDF/Word，相册批处理 |
+| 上下文 | 内存保存，重启丢失 | SQLite 持久化上下文 + 流式回复 |
+| 生成任务 | 进程内线程，重启丢失 | SQLite 任务队列，重启恢复；图片幂等重试 |
+| 多用户 | 单 UID 白名单 | 用户白名单、每用户并发限制、群聊可选 |
+| 交互 | 简单内联按钮 | 命令菜单、设置面板、任务列表、快捷帮助 |
+| 部署 | 手工装依赖/服务/HTTP 代理 | 自动构建 API + Bot，健康检查、数据卷、共享密钥 |
+| 本地 Bot API 大文件 | 无 | 可选本地 Bot API，突破云端 50 MB 上传限制 |
+| Cookie 自动导入 | 手工导入，重启后不会自动补 | 支持 `cookie-inbox` 文件夹启动/定时扫描，或私聊发送文件/Cookie 字符串 |
+
+## 架构
+
+```mermaid
+flowchart LR
+    U[Telegram 用户] -->|消息/媒体| T[Telegram Bot API]
+    T --> B[tg-bot 容器]
+    B -->|Bearer API Key<br/>chat / images/tasks / videos| M[muse2api 容器]
+    M -->|Chromium 自动化| A[muse.ai 账号池]
+    B --> D[(bot_data<br/>SQLite / 参考素材)]
+    M --> V[(muse2api_data<br/>账号 / 媒体 / 任务 / Key)]
+    V -. 只读挂载共享密钥 .-> B
+```
+
+- `tg-bot` 只通过内网 `http://muse2api:18610/v1` 访问 API。
+- `muse2api` 默认只把管理面板映射到宿主机 `127.0.0.1:18610`。
+- Bot 不依赖数据库服务，使用本地 SQLite，适合单实例部署。
+
+## 快速开始
+
+### 环境要求
+
+- Docker Engine 24+、Docker Compose v2
+- 建议至少 2 GB 内存（Muse2API 内含 Chromium）
+- 一个 [@BotFather](https://t.me/BotFather) 创建的 Bot Token
+- 一个已登录的 muse.ai 账号 Cookie（可放入 `cookie-inbox/`、私聊发送给 Bot，或在管理面板导入）
+
+> 首次执行 `docker compose up -d --build` 会构建包含 Chromium 的 Muse2API 镜像，依据网络情况可能需要几分钟。
+
+### 方式 A：一键脚本（推荐）
+
+Linux / macOS：
+
+```bash
+git clone <your-repo-url> muse2api-tg-bot
+cd muse2api-tg-bot
+bash scripts/bootstrap.sh
+```
+
+Windows PowerShell：
+
+```powershell
+git clone <your-repo-url> muse2api-tg-bot
+cd muse2api-tg-bot
+.\scripts\bootstrap.ps1
+```
+
+脚本会：创建 `.env`、提示输入 Bot Token、生成并写入 `MUSE2API_KEY`、创建 `cookie-inbox/`、执行 `docker compose up -d --build`。
+
+### 方式 B：手动
+
+```bash
+cp .env.example .env
+# 编辑 .env，至少填写 TELEGRAM_BOT_TOKEN
+# 如需通过 Telegram 导入 Cookie，必须填写 ALLOWED_USER_IDS
+# 建议同时填写 MUSE2API_KEY
+docker compose up -d --build
+```
+
+如果 `MUSE2API_KEY` 留空，Muse2API 会生成密钥并保存到自己的数据卷，Bot 通过只读挂载自动读取。需要登录管理面板时，在宿主机执行：
+
+```bash
+docker compose exec muse2api cat /app/data/muse2api.key
+```
+
+不要把这个密钥发到群里、截图里或 Issue 中。
+
+### 登录管理面板并导入账号
+
+管理面板默认地址：<http://127.0.0.1:18610/admin>
+
+如果部署在远程服务器，推荐 SSH 隧道：
+
+```bash
+ssh -L 18610:127.0.0.1:18610 user@your-server
+```
+
+然后在本机浏览器打开 `http://127.0.0.1:18610/admin`，粘贴 `.env` 中的 `MUSE2API_KEY`（或上面的自动生成密钥）。
+
+### 获取 Muse Cookie
+
+本项目不附带浏览器扩展，任选以下方式：
+
+**方式 A：管理面板内置的扩展或油猴脚本（推荐）**
+
+在管理面板的「获取 Cookie」页下载上游扩展或安装油猴脚本，按页面步骤导出/导入。扩展位置：`vendor/muse2api/extension/`，上游说明见 [Muse2API README](https://github.com/czg86389-hub/muse2api#-账号导入chrome-扩展--油猴脚本)。
+
+**方式 B：手工复制 Cookie 字符串**
+
+在已登录 muse.ai 的浏览器中打开开发者工具 → Network，找到任意 `muse.ai` 请求，复制请求头中的 `Cookie` 值（至少包含 `hatch_sess`）。也可以使用其他可信的 Cookie 导出工具。把得到的 Cookie 字符串保存为 `.txt` 文件，或直接发送给 Bot（见下一节）。
+
+无论使用哪种方式，导入后请到账号池点击「测试」确认账号可用。
+
+> 机器人不会替你完成 Muse 登录，也不保存 Muse 账号密码。账号 Cookie 只保存在 `muse2api_data` 卷中。
+
+### 自动导入 Cookie（文件夹 / Telegram）
+
+Bot 可以直接把 Cookie 导入 Muse2API 账号池，不必手工打开管理面板。Bot 使用共享的 `MUSE2API_KEY` 调用 Muse2API 的管理接口，因此 Bot 与 Muse2API 的 Key 必须一致（Compose 默认已处理）。如果 Bot 连接外部 Muse2API，`MUSE_API_KEY` 必须是该实例的管理级 Key，否则无法写入账号池。
+
+**文件夹导入**
+
+- Compose 默认把宿主机的 `./cookie-inbox` 以只读方式挂载到 Bot 容器的 `/cookie-inbox`。
+- 把导出的 `.txt` 或 `.json` 文件放进去。**文件名（去掉扩展名）就是账号标签**，建议重命名为易识别的名字（如 `muse-main.txt`）。
+- Bot 启动时扫描一次；之后每 `COOKIE_SCAN_INTERVAL_SECONDS` 秒扫描一次（默认 60，设为 0 只扫描启动时）。放入文件后最多等待一个扫描周期；急用可私聊发送 `/cookies scan`。
+- 同一个文件内容变化后会自动更新同一个账号；删除文件不会删除账号。
+- 如果导出的文件名带时间戳，想覆盖更新同一个账号时请固定文件名（例如始终使用 `muse-main.txt`）；不同文件名会被当成不同账号新增。
+- 每个账号只放一个文件；不要同时放同名的 `.txt` 和 `.json`（例如 `main.txt` 与 `main.json`），它们会被当成两个不同标签。
+- 要使用其他宿主机目录，在 `.env` 设置 `COOKIE_DIR_HOST`，例如：
+  `COOKIE_DIR_HOST=D:/muse2api/cookie-inbox`
+  （Windows 路径请用正斜杠；容器内路径固定为 `/cookie-inbox`）。
+- 确保容器用户（uid `10001`）能读取该目录和文件；Linux 上通常需要目录 `755`、文件 `644`。
+- 想立即扫描：私聊 Bot 发送 `/cookies scan`。
+
+**通过 Telegram 导入**
+
+- 在私聊中直接发送 `.txt` / `.json` 文件，或粘贴 Cookie 字符串。
+- 文档默认用文件名（去掉扩展名）作为标签；可以在文件说明里写标签名。文件名带时间戳时，建议用说明写固定标签（如 `muse-main`），以便覆盖更新同一个账号。多个授权用户发送相同文件名时会更新同一个标签，建议用说明区分。
+- 粘贴文本默认标签为 `tg-<你的 Telegram ID>`。
+- 也支持第一行 `# label: 名称`，或批量行 `标签 | cookie`。
+- 导入成功后默认删除含 Cookie 的 Telegram 消息（`COOKIE_DELETE_MESSAGE=true`），回复中只显示账号 ID、标签、Cookie 条数和状态，不显示 Cookie 值；不想删除可设为 `false`。
+- Cookie 相关操作（包括 `/cookies` 命令）仅支持私聊，且必须先设置 `ALLOWED_USER_IDS`；群聊不会处理 Cookie。文件夹扫描不依赖 Telegram 白名单，`ALLOWED_USER_IDS` 为空时启动/定时扫描仍会导入。
+- 同一个标签再次导入会更新已有账号，不会重复创建。
+
+**查看状态**
+
+- `/cookies` 查看 Cookie 文件夹、最近扫描结果和账号池；`/cookies scan` 立即扫描。
+- 新导入账号的 `ok` 状态可能是“未测试”，生成时仍会尝试使用；如果失败，请到管理面板点击“测试”。
+- 账号池里的 Cookie 仍然只保存在 `muse2api_data` 卷中；Bot 的 SQLite 只保存“来源 + 标签 + 账号 ID + Cookie 哈希”，不保存 Cookie 明文。
+
+> 不要把 Cookie 文件提交到 Git；`cookie-inbox/` 已加入 `.gitignore` 和 `.dockerignore`。Cookie 等同于 muse.ai 登录凭证。
+
+### 开始使用 Bot
+
+1. 给 Bot 发 `/start`。
+2. 发 `/id` 获取自己的 Telegram 数字 ID。
+3. 将 ID 填入 `.env` 的 `ALLOWED_USER_IDS`，然后重建 Bot 容器：
+
+```bash
+docker compose up -d --force-recreate tg-bot
+```
+
+> 不要把多个 ID 写成 JSON 数组；使用逗号或空格分隔，例如 `123456789,987654321`。
+
+4. 发送 `/start`，点击菜单或直接开始对话。
+5. 如果还没有可用账号：把导出的 Cookie 文件放进 `cookie-inbox/`，或私聊发送给 Bot；用 `/cookies` 查看状态。
+
+## 从旧 Bot 迁移
+
+如果你原来使用 `zam1238/muse2api-tg-bot`，Compose 部署请按下表改名（旧变量名主要用于直接运行/自定义环境时兼容）：
+
+| 旧变量 | 本项目 `.env` |
+|---|---|
+| `TG_TOKEN` | `TELEGRAM_BOT_TOKEN` |
+| `ALLOWED_UID` | `ALLOWED_USER_IDS` |
+| `MUSE_BASE`（仅使用外部 API 时） | `MUSE_API_BASE` |
+| `MUSE_KEY` | `MUSE2API_KEY` |
+| `TG_PROXY` | `TELEGRAM_PROXY` |
+| `MAX_HISTORY` | `MAX_HISTORY_MESSAGES` |
+
+原来的 `musebot` 终端菜单/Sing-box 安装流程不适用于容器化部署：Bot 用 `.env` 配置代理，Muse 账号代理在管理面板里配置，服务生命周期由 Docker Compose 管理。
+
+## 功能与用法
+
+### 命令
+
+| 命令 | 说明 |
+|---|---|
+| `/start` / `/menu` | 打开主菜单 |
+| `/help` | 完整使用说明 |
+| `/img <描述>` | 生成图片，例如 `/img 橘猫晒太阳，水彩，竖屏` |
+| `/vid <描述>` | 生成视频，例如 `/vid 镜头推进，海浪，10秒，9:16` |
+| `/ask <问题>` | 普通提问；配合图片即为看图问答 |
+| `/settings` | 调整图片/视频画幅、时长、参考视频模式 |
+| `/jobs` | 查看当前聊天最近 10 个任务 |
+| `/clear` | 清空当前聊天上下文（也可用 `/reset`） |
+| `/system [设定]` | 查看/设置系统提示词；`/system reset` 恢复默认 |
+| `/status` | 检查 Muse2API 健康状态、账号数量和 Bot 队列 |
+| `/cookies` | 查看 Cookie 文件夹、扫描结果和账号池；`/cookies scan` 立即扫描 |
+| `/id` | 查看自己的 Telegram 用户 ID 和当前会话 ID |
+
+### 对话
+
+- 普通文字消息走 `muse-spark`，流式编辑回复。
+- 每个聊天独立保存最近 40 条消息（可通过 `MAX_HISTORY_MESSAGES` 调整）。
+- `/clear` 只清空上下文，不会删除设置和运行中的媒体任务。
+- `/system` 设置每个聊天的系统提示词。
+- 对话请求按聊天串行处理；上一条还在生成时，新消息会收到「还在生成」提示，避免把上下文写乱。
+
+看图问答：
+
+- 直接发送图片并写问题，Bot 会识别为对话；
+- 或者明确发送图片并在说明里写 `/ask 这张图里有什么？`；
+- 支持一个图片相册合并为一次问答；
+- 当前轮的图片会以 data URL 发送给 Muse2API，下一轮不会再次发送历史图片（历史里只保存文字和「[附带 N 张图片]」标记）。
+
+### 生成图片
+
+- 异步任务接口：`POST /v1/images/tasks`，收到 202 后按进度轮询，不再依赖长连接等待生图。
+- 每个图片任务带有稳定的 `Idempotency-Key`，Bot 进程在提交过程中重启时会用同一键安全重试。
+- 默认模型：`muse-image-2.0`（与 `muse-image` 走上游同一通道）。
+- 画幅：`1:1`、`4:3`、`3:4`、`16:9`、`9:16`。
+- 描述中的「竖屏/手机壁纸/9:16」「横屏/宽屏/16:9」「4:3」「3:4」「正方形」等会覆盖当前设置。
+
+示例：
+
+```text
+/img 一只穿着反重力宇航服的机械柴犬，电影级光影，16:9
+手机壁纸，雪山日出，极简主义
+```
+
+### 生成视频
+
+- 默认模型：`muse-video-2.0`（与 `muse-video` 同一通道）。
+- 时长：4–30 秒，超过范围会收紧到边界。
+- 画幅：`21:9`、`16:9`、`4:3`、`1:1`、`3:4`、`9:16`。
+- 参考素材为一个图片时的图生视频、多个图片时的首帧/风格参考、参考视频的编辑/续拍、参考音频等由 Muse2API 处理。
+- 提示词中可以使用官方引用写法：`@Image1`、`@Video1`、`@Audio1`。
+- 上传参考视频时，设置面板中的「参考视频模式」可选：
+  - **自动**：不传 `video_mode`，由上游理解；
+  - **编辑**：传 `video_mode=edit`；
+  - **续拍**：传 `video_mode=extend`。
+- 描述中的「编辑/续拍/继续拍」也会覆盖设置（仅当本次附带参考视频时生效）。
+
+示例：
+
+```text
+/vid 镜头缓缓推进，海浪拍打礁石，10秒，9:16
+/vid @Image1 的主体在 @Image2 的场景中奔跑，20秒，21:9
+```
+
+### 发送参考素材
+
+直接发送媒体即可，Bot 会自动下载并转为上游接受的数据：
+
+- 支持图片：jpg、png、gif、webp、heic、heif、avif
+- 视频：mp4、mov、webm、3gp（最长 120 秒，上游也会校验）
+- 音频：mp3、wav、m4a、ogg、flac、aac、opus
+- 文档：pdf、doc、docx
+- 单次最多 10 个素材
+
+行为约定：
+
+- 不给说明的**图片**默认「优化并重绘」；
+- 不给说明的**视频/音频**默认生成视频；
+- 给图片配明显的问题（如「这是什么？」）会自动走看图问答；
+- 明确要「编辑/生成图片」或 `/img` 时，走图片编辑/生成；
+- 明确说「动起来 / 做成视频 / `/vid`」时，走视频；
+- 私聊多个素材可组成相册，Bot 会等待约 0.9 秒再合并为一个任务；
+- 群聊相册需要 `ALLOW_GROUP_CHATS=true` 且被 @ 或回复 Bot；Telegram 的隐私模式可能导致 Bot 收不到相册中的部分消息，见下文。
+
+小技巧：
+
+- 保持参考素材清晰，直接用「发送文件」而不是被 Telegram 强烈压缩的图片，画质更好。
+- 图片编辑时，提示词尽量明确「保留什么、改变什么」。
+- 参考视频较长时，提示词中说明用途，例如「按包装盒上的图案修改视频里的衣服，不要续拍」。
+
+### 设置面板
+
+`/settings` 会保存到 SQLite，按聊天独立保存：
+
+- 图片默认画幅
+- 视频默认画幅
+- 视频默认时长
+- 参考视频模式（自动/编辑/续拍）
+
+设置只改默认值；描述里的显式提示优先。
+
+### 任务队列与重启恢复
+
+- 所有图片/视频任务保存在 SQLite 的 `jobs` 表；每个聊天会收到一条状态消息，完成后自动删除。
+- 每个用户默认最多 2 个进行中的媒体任务（`MAX_ACTIVE_JOBS_PER_USER`），全局默认最多 4 个并发任务、20 个活动任务。
+- 这些上限控制的是 Bot 侧追踪和发送，Muse2API 自身还有图片队列上限和并发上限。
+- Bot 重启后：
+  - `queued` 任务继续排队；
+  - `processing` / `delivering` 任务恢复轮询/发送；
+  - 正在提交的图片任务使用同一个 `Idempotency-Key` 重试；
+  - 正在提交的视频任务**不会自动重试**，因为视频接口没有幂等键，重试可能重复消耗额度；任务会被标记失败并提示重新提交；
+  - Muse2API 自己重启会把它未完成的内部任务标记失败，Bot 会把原因显示出来。
+- 机器人不会自动取消 Muse 服务端已经开始的任务，也不会自动重新提交已失败任务。
+
+### 队列与文件限制
+
+Telegram Bot API（云端）限制：
+
+- Bot 通过 `getFile` 下载 Reference：单文件最多 **20 MB**；
+- Bot 上传：图片约 10 MB、视频/文档最多 **50 MB**；
+- 超过 50 MB 的视频，Bot 会：
+  - 如果配置了 `MUSE2API_PUBLIC_BASE`，发送可公开访问的媒体下载链接；
+  - 否则提示到 Muse2API 管理面板媒体库下载。
+
+可用 `MAX_UPLOAD_MB`、`REFERENCE_FILE_LIMIT_MB`、`MAX_REFERENCE_TOTAL_MB` 调整 Bot 侧限制（仍受上游 40 MiB/100 MiB 约束）。
+
+需要大文件直传时，部署一个本地 Telegram Bot API Server，并设置：
+
+```dotenv
+TELEGRAM_API_BASE=http://telegram-bot-api:8081
+TELEGRAM_LOCAL_MODE=true
+```
+
+此时 Bot 默认把 `MAX_UPLOAD_MB` 调整为 1900、参考素材单文件限制调整为 40 MB。本地 Bot API 服务本身不由本项目内置，需使用 `api_id` / `api_hash` 单独部署。
+
+## 配置变量
+
+`.env.example` 已按用途分组；常用项如下。
+
+### Telegram 与 Bot
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `TELEGRAM_BOT_TOKEN` | 必填 | BotFather 提供的 Token；也兼容旧名 `TG_TOKEN` |
+| `ALLOWED_USER_IDS` | 空 | 逗号/空格分隔的数字 ID；空=任何人可用，但 Cookie 导入要求非空 |
+| `ALLOW_GROUP_CHATS` | `false` | 是否允许群/超级群中 @Bot 或回复 Bot 使用 |
+| `TELEGRAM_PROXY` | 空 | 访问 Telegram 的 HTTP/SOCKS 代理；兼容 `TG_PROXY` |
+| `TELEGRAM_API_BASE` | `https://api.telegram.org` | 自建/本地 Bot API 地址 |
+| `TELEGRAM_LOCAL_MODE` | `false` | 使用本地 Bot API 的大文件模式 |
+| `TELEGRAM_DROP_PENDING_UPDATES` | `false` | 启动时是否丢弃离线消息；首次迁移时可设 true |
+| `TELEGRAM_REQUEST_TIMEOUT_SECONDS` | `180` | Telegram 请求/上传超时 |
+| `MAX_HISTORY_MESSAGES` | `40` | 每聊天保留的上下文消息数；兼容旧名 `MAX_HISTORY` |
+| `AUTO_INTENT` | `true` | 是否从自然语言自动识别生图/生视频；关闭后只有 `/img`/`/vid` 会生成 |
+| `LOG_LEVEL` | `INFO` | 日志级别 |
+
+### Cookie 自动导入
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `COOKIE_DIR_HOST` | `./cookie-inbox` | 宿主机上的 Cookie 文件夹；Compose 将其只读挂载到容器 `/cookie-inbox` |
+| `COOKIE_DIR` | `cookie-inbox` | Bot 进程实际读取的目录；Compose 中固定为 `/cookie-inbox` |
+| `COOKIE_SCAN_INTERVAL_SECONDS` | `60` | 定时扫描间隔（秒）；`0` 只在启动时扫描 |
+| `COOKIE_DELETE_MESSAGE` | `true` | Telegram 导入成功后是否删除含 Cookie 的消息 |
+| `COOKIE_MAX_FILE_KB` | `256` | 单个 Cookie 文件大小上限（KB） |
+
+### 队列与上游模型
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `MAX_ACTIVE_JOBS_PER_USER` | `2` | 每用户同时活动媒体任务数 |
+| `MAX_INFLIGHT_JOBS` | `4` | Bot 进程侧并行处理任务数 |
+| `MAX_TOTAL_ACTIVE_JOBS` | `20` | 全局活动任务上限 |
+| `IMAGE_JOB_TIMEOUT_SECONDS` | `900` | Bot 等待图片任务的超时 |
+| `VIDEO_JOB_TIMEOUT_SECONDS` | `3600` | Bot 等待视频任务的超时 |
+| `IMAGE_POLL_INTERVAL_SECONDS` | `3` | 图片状态轮询间隔（秒） |
+| `VIDEO_POLL_INTERVAL_SECONDS` | `5` | 视频状态轮询间隔（秒） |
+| `STATUS_EDIT_INTERVAL_SECONDS` | `8` | 状态消息最小编辑间隔 |
+| `JOB_RETENTION_DAYS` | `30` | 已结束任务记录的保留天数 |
+| `MUSE_CHAT_MODEL` | `muse-spark` | 对话模型 |
+| `MUSE_IMAGE_MODEL` | `muse-image-2.0` | 图片模型 |
+| `MUSE_VIDEO_MODEL` | `muse-video-2.0` | 视频模型 |
+| `MUSE_API_BASE` | `http://muse2api:18610/v1` | Bot 访问的 API 地址 |
+| `MUSE_API_KEY` | 读取共享密钥 | 直接指定 Muse2API Key（Compose 默认传 `MUSE2API_KEY`） |
+| `MUSE_API_KEY_FILE` | `/muse2api-data/muse2api.key` | 共享密钥文件路径 |
+| `MUSE_PUBLIC_BASE` | 空 | 大文件下载链接的外部访问前缀；可由 `MUSE_PUBLIC_BASE` 或 `MUSE2API_PUBLIC_BASE` 提供 |
+
+### Muse2API 服务
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `MUSE2API_KEY` | 空 | 固定管理/API 密钥；空则自动生成并保存到数据卷 |
+| `MUSE2API_BIND` | `127.0.0.1` | 管理面板在宿主机上的绑定地址 |
+| `MUSE2API_HOST_PORT` | `18610` | 宿主机端口 |
+| `MUSE2API_PUBLIC_BASE` | 空 | 公开访问前缀，用于生成可访问媒体链接 |
+| `MUSE2API_CONCURRENCY` | `2` | 上游最大并发任务数 |
+| `MUSE2API_IMAGE_TIMEOUT` | `240` | 上游生图超时（秒） |
+| `MUSE2API_VIDEO_TIMEOUT` | `600` | 上游视频超时（秒） |
+| `MUSE2API_CHAT_TIMEOUT` | `300` | 上游对话超时（秒） |
+
+其余上游变量及其含义见 `vendor/muse2api/.env.example` 和 `vendor/muse2api/README.md`。
+
+## 代理与网络
+
+- **Telegram 网络**：设置 `TELEGRAM_PROXY`（HTTP/SOCKS5）。VLESS/Hysteria2 可先在宿主机或旁车运行 sing-box/Clash，再把 Bot 指向它暴露的 SOCKS5 端口。
+- **Muse 账号网络**：在 Muse2API 管理面板中为每个账号配置独立 HTTP/SOCKS5 代理；这属于 Muse2API 本身能力，Bot 不参与。
+- 本地 Bot API 与 Bot 的 `TELEGRAM_API_BASE` 也可以指向另一台容器/主机。
+- **Docker Hub 无法访问**：可以在 `.env` 中为两个 Python 基础镜像指定镜像源，例如：
+
+  ```dotenv
+  BOT_PYTHON_BASE=docker.1ms.run/library/python:3.12-slim-bookworm
+  MUSE2API_PYTHON_BASE=docker.1ms.run/library/python:3.11-slim-bookworm
+  APT_MIRROR=https://mirrors.aliyun.com
+  ```
+
+  也可在宿主机配置 Docker daemon 的 `registry-mirrors`。镜像源可用性取决于你的网络，请替换为实际可访问的地址。`vendor/muse2api/Dockerfile` 只为支持这些覆盖与弱网重试增加了 `PYTHON_BASE`、`APT_MIRROR` 构建参数和 apt 重试配置，其余业务代码保持上游 v1.6.18 原样。
+
+## 群聊使用
+
+默认 `ALLOW_GROUP_CHATS=false`，只允许私聊，避免误触发和上下文混杂。
+
+如果确实需要群聊：
+
+```dotenv
+ALLOW_GROUP_CHATS=true
+ALLOWED_USER_IDS=你的ID,其他允许的用户ID
+```
+
+注意：
+
+- 只有 @Bot、回复 Bot 的消息、以 `/` 开头的命令会被处理；普通群消息不会触发。
+- 群里的上下文、设置和任务按**群会话**共享，不是按成员隔离。
+- Telegram 群机器人默认开启隐私模式，可能无法收到相册中没有 @Bot 的后续图片；如需完整相册支持，需要在 BotFather 关闭隐私模式，或让每个成员单独发送素材。
+- 群聊里任何人都能读取任务和设置，请只用在你信任的群。
+
+## 安全建议
+
+1. **设置 `ALLOWED_USER_IDS`**。空列表意味着任何拿到 Bot 用户名的人都可以消耗你的 Muse 账号额度。
+2. **保护 `.env` 和数据卷**。Bot 使用 Muse2API 的管理级 Key；拿到它等于拿到管理面板权限。
+3. **不要把 `?key=` 放进浏览器地址栏**。管理面板请直接打开 `/admin` 再粘贴 Key。
+4. 管理面板默认只绑定 `127.0.0.1`；确需公网暴露时，务必加 HTTPS 反向代理和访问控制。
+5. `.env.example` 中的 `MUSE2API_KEY` 会被 Compose 显式传入。若使用管理面板的自动生成密钥，Bot 重启时会重新读取；轮换密钥后需要重启 Bot 才能生效。
+6. 若需要对外提供 API 给其他用户，建议使用 Muse2API 上游推荐的前置网关方案，为下游发放独立前置 Key，不要把本管理 Key 交给第三方。
+7. 生产环境建议设置 `DOCKER-USER`/防火墙规则，只让反向代理访问 18610。
+8. **保护 Cookie 文件夹和 Telegram 消息**。`cookie-inbox/` 只读挂载并默认不进入 Git；导入成功的 Cookie 消息默认删除（`COOKIE_DELETE_MESSAGE=true`），但发送后仍可能留在 Telegram 服务器或对方设备上，请只在私聊中使用。
+
+## 更新
+
+### 更新 Bot 自身
+
+```bash
+git pull --ff-only
+docker compose up -d --build tg-bot
+```
+
+Bot 数据保存在 `bot_data` 卷，重建镜像不会丢失 SQLite 和进行中的任务记录。Cookie 文件保存在宿主机的 `cookie-inbox/`（或 `COOKIE_DIR_HOST`），已导入的账号保存在 `muse2api_data` 卷，重建 Bot 容器不会删除。
+
+### 更新内置 Muse2API
+
+当前仓库固定内置 v1.6.18。要同步到新的上游标签：
+
+```bash
+bash scripts/update-upstream.sh v1.6.19
+# 审阅上游 README/API 差异并运行测试
+docker compose build --no-cache muse2api tg-bot
+docker compose up -d
+```
+
+也可以手动替换 `vendor/muse2api`。升级上游后，Bot 的请求/响应适配可能需要同步调整，不能假设任意新版本自动兼容。Compose 中设置了 `MUSE2API_MANAGED_DEPLOYMENT=1`，管理面板不会尝试在容器内自更新；升级应在宿主机通过重建镜像完成。
+
+### 备份与恢复
+
+数据卷名称通常为 `muse2api-tg-bot_muse2api_data` 和 `muse2api-tg-bot_bot_data`。升级前建议备份：
+
+> 注意：`docker compose down -v` 会删除这两个卷，包括 Muse 账号、自动生成的 API Key、机器人上下文和未完成任务记录。不要把它当作普通重启命令。
+
+```bash
+docker compose stop
+docker run --rm \
+  -v muse2api-tg-bot_muse2api_data:/data \
+  -v muse2api-tg-bot_bot_data:/botdata \
+  -v "$PWD":/backup \
+  alpine sh -c "tar czf /backup/muse2api-backup-$(date +%F).tgz -C /data . -C /botdata ."
+docker compose start
+```
+
+恢复时用对应卷挂载解压，并先做好空卷验证。不要把原始 Cookie、Key 或备份文件提交到 Git。
+
+## 常见问题
+
+**`TELEGRAM_BOT_TOKEN` 无效或 Bot 起不来**
+查看 `docker compose logs tg-bot`。确认 `.env` 没有多余空格，Token 是 BotFather 给的完整字符串，且没有在别处同时运行同一个 Bot 的轮询实例（Telegram 会报 409 Conflict）。
+
+**Muse2API 鉴权失败**
+确认 Bot 使用的 Key 与 `Muse2API` 容器一致。如果使用自动生成密钥，执行 `docker compose exec muse2api cat /app/data/muse2api.key`；如果使用 `.env` 固定值，重建 Bot 让环境变量生效。
+
+**没有可用账号/生成失败**
+先看 `/cookies` 确认账号已导入；再到管理面板点击账号的测试，确认 Chromium 已启动、账号未过期、视频额度未耗尽。`/status` 可查看启用账号数量。
+
+**Cookie 文件夹没有自动导入**
+确认 `.env` 的 `COOKIE_DIR_HOST` 指向正确目录，文件是 `.txt` / `.json` / `.cookie`，且文件名不是隐藏文件。执行 `docker compose logs tg-bot | Select-String Cookie`（或 `grep Cookie`）查看扫描日志；私聊发送 `/cookies` 和 `/cookies scan` 查看文件数、解析错误和账号池。注意 Bot 只读取顶层文件，删除文件不会删除账号。
+
+**发送 Cookie 提示“只支持私聊”或“未授权”**
+Cookie 导入只允许在私聊中由 `ALLOWED_USER_IDS` 里的用户操作。先在 `.env` 设置你的 Telegram 数字 ID，重建 Bot；不要在群里发送 Cookie。
+
+**Cookie 导入后仍无法生成**
+Cookie 可能已过期或缺少 `hatch_sess`。重新从浏览器导出全部 Cookie（至少包含 `hatch_sess`），覆盖 `cookie-inbox/` 里的同名文件，或再次私聊发送。到管理面板点击账号“测试”；`/cookies` 会显示 `核心齐全`、`已测试通过/未测试` 和是否“已禁用”。如果显示“已禁用”，请在管理面板启用该账号。
+
+**视频文件太大无法上传**
+默认云端 Bot API 上限 50 MB。配置 `MUSE2API_PUBLIC_BASE` 获取下载链接，或部署本地 Telegram Bot API Server 并设置 `TELEGRAM_LOCAL_MODE=true`。参考素材单文件默认限制 20 MB，可通过变量提高，但云端 getFile 仍受 20 MB 限制。
+
+**群聊发消息没反应**
+确认 `ALLOW_GROUP_CHATS=true`，且消息是命令、回复 Bot 或 @Bot。若 Bot 开启隐私模式，普通消息不会被 Telegram 送达。
+
+**任务状态停在处理中**
+先看 `/status` 和 `docker compose logs -f muse2api`。上游任务记录和 Bot 状态在重启后都会保留；Bot 重启恢复。若 Muse2API 重启，它自己的未完成内部任务会被标记失败，Bot 会显示错误。
+
+**图片/视频任务重复消耗额度吗**
+Bot 通过异步任务接口创建任务后只轮询，不会在轮询时重复提交。图片提交带幂等键；视频在提交阶段重启时选择不自动重试，避免重复消耗额度。
+
+**视频生成很慢**
+视频在 Muse 网页端本来需要数分钟。Bot 会持续轮询到 `VIDEO_JOB_TIMEOUT_SECONDS`。不要通过重复发送同一请求来加速；请先看 `/jobs`。
+
+## 开发与测试
+
+需要 Python 3.11+（Docker 镜像使用 3.12）：
+
+```bash
+python -m venv .venv
+. .venv/bin/activate  # Windows: .venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt
+pytest -q
+ruff check .
+```
+
+测试不访问真实 Telegram、Muse 或 muse.ai，使用 `httpx.MockTransport` 和临时 SQLite。浏览器扩展不包含在本仓库中，仓库测试只覆盖 Python Bot。
+
+项目结构：
+
+```text
+muse2api_bot/
+  app.py            # 启动、轮询、健康检查与生命周期
+  config.py         # 环境变量配置
+  db.py             # SQLite 设置/历史/任务/Cookie 导入记录
+  muse_client.py    # Muse2API 异步客户端（含 SSE 与下载）
+  jobs.py           # 持久化队列、恢复、轮询和发送
+  chat_service.py   # 流式对话
+  intent.py         # 命令/自然语言路由与提示词参数提示
+  media.py          # 参考素材分类、下载与 data URL
+  cookie_import.py  # Cookie 解析、文件夹扫描、幂等导入与账号更新
+  handlers/         # Telegram 命令、菜单、媒体、Cookie 和文本处理器
+  keyboards.py      # 内联按钮
+  submission.py     # 任务确认与提交辅助
+tests/              # 单元测试
+cookie-inbox/       # 本地 Cookie 投放目录（Compose 只读挂载；默认已忽略）
+vendor/muse2api/    # 内置 Muse2API v1.6.18（MIT）
+scripts/            # 一键部署、上游同步
+docker-compose.yml  # 一键启动 API + Bot
+Dockerfile          # Bot 镜像
+entrypoint.sh       # 读取共享密钥并降权运行
+```
+
+## 已知边界
+
+- 只支持 Telegram Bot 的长轮询，一个 Bot Token 同时只能运行一个 Bot 实例。
+- 不支持在 Bot 内取消 Muse 服务端任务；目前只支持查看任务状态和限制任务数。
+- 群聊上下文按群共享；Bot 不做成员级隔离。
+- 图片问答的图片附件不会写入后续对话历史；后续追问若要继续引用图片，需要重新发送。
+- 视频上传受 Telegram 云端 Bot API 的 50 MB 限制；需要更大文件请使用本地 Bot API。
+- 不提供计费、配额、按用户隔离的 API Key 或 Webhook 管理。
+- Cookie 文件夹只扫描顶层的 `.txt` / `.json` / `.cookie` 文件；删除文件不会自动删除已导入的账号。
+- 升级上游 Muse2API 后，API 可能存在破坏性变化；请审阅后再构建。
+
+## 许可与致谢
+
+- 本项目代码使用 MIT License，见 [LICENSE](LICENSE)。
+- 内置的 [Muse2API](https://github.com/czg86389-hub/muse2api) 为 MIT 许可，许可证保留在 `vendor/muse2api/LICENSE`。
+- 功能设计参考了 [zam1238/muse2api-tg-bot](https://github.com/zam1238/muse2api-tg-bot)（MIT）。
+- 详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+Muse2API 仅用于技术交流与自动化运维研究，请遵守 muse.ai/Meta 的服务条款及所在地法律法规。账号 Cookie、API Key 和生成的媒体都由部署者自行保管。

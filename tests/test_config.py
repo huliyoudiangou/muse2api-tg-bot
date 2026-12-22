@@ -1,0 +1,134 @@
+from __future__ import annotations
+
+import pytest
+
+from muse2api_bot.config import ConfigError, Settings, normalize_api_base
+
+
+def minimal_env(**overrides: str) -> dict[str, str]:
+    env = {
+        "TELEGRAM_BOT_TOKEN": "123:token",
+        "MUSE_API_BASE": "http://muse2api:18610/v1",
+        "MUSE_API_KEY": "m2a_test",
+    }
+    env.update(overrides)
+    return env
+
+
+def test_required_bot_token() -> None:
+    with pytest.raises(ConfigError, match="TELEGRAM_BOT_TOKEN"):
+        Settings.from_env({"MUSE_API_BASE": "http://muse2api:18610"})
+
+
+def test_legacy_names_and_numeric_settings() -> None:
+    settings = Settings.from_env(
+        {
+            "TG_TOKEN": "1:legacy-token",
+            "ALLOWED_UID": "123",
+            "MUSE_BASE": "http://localhost:18610",
+            "MUSE_KEY": "legacy-key",
+            "MAX_HISTORY": "12",
+            "TG_PROXY": "socks5://127.0.0.1:1080",
+            "AUTO_INTENT": "false",
+            "TELEGRAM_DROP_PENDING_UPDATES": "yes",
+        }
+    )
+    assert settings.telegram_bot_token == "1:legacy-token"
+    assert settings.allowed_user_ids == frozenset({123})
+    assert settings.muse_api_base == "http://localhost:18610/v1"
+    assert settings.muse_api_key == "legacy-key"
+    assert settings.max_history_messages == 12
+    assert settings.auto_intent is False
+    assert settings.telegram_proxy == "socks5://127.0.0.1:1080"
+    assert settings.telegram_drop_pending_updates is True
+
+
+def test_allowlist_accepts_commas_and_spaces() -> None:
+    settings = Settings.from_env(minimal_env(ALLOWED_USER_IDS="123, 456 789"))
+    assert settings.allowed_user_ids == frozenset({123, 456, 789})
+
+
+@pytest.mark.parametrize("value", ["abc", "1,-2", "1,foo"])
+def test_invalid_allowlist(value: str) -> None:
+    with pytest.raises(ConfigError):
+        Settings.from_env(minimal_env(ALLOWED_USER_IDS=value))
+
+
+def test_api_base_normalization() -> None:
+    assert normalize_api_base("https://example.com") == "https://example.com/v1"
+    assert normalize_api_base("https://example.com/") == "https://example.com/v1"
+    assert normalize_api_base("https://example.com/v1/") == "https://example.com/v1"
+    assert normalize_api_base("https://example.com/muse") == "https://example.com/muse/v1"
+    with pytest.raises(ConfigError):
+        normalize_api_base("ftp://example.com")
+    with pytest.raises(ConfigError):
+        normalize_api_base("https://example.com/v1?key=bad")
+
+
+def test_public_base_is_validated() -> None:
+    settings = Settings.from_env(minimal_env(MUSE_PUBLIC_BASE="https://media.example.com/"))
+    assert settings.muse_public_base == "https://media.example.com"
+    with pytest.raises(ConfigError):
+        Settings.from_env(minimal_env(MUSE_PUBLIC_BASE="not-a-url"))
+
+
+def test_local_bot_api_defaults() -> None:
+    settings = Settings.from_env(
+        minimal_env(
+            TELEGRAM_LOCAL_MODE="true",
+            TELEGRAM_API_BASE="http://telegram-bot-api:8081",
+        )
+    )
+    assert settings.telegram_local_mode is True
+    assert settings.max_upload_mb == 1900
+    assert settings.reference_file_limit_mb == 40
+
+
+def test_local_mode_requires_explicit_api_base(tmp_path) -> None:
+    with pytest.raises(ConfigError, match="TELEGRAM_API_BASE"):
+        Settings.from_env(minimal_env(TELEGRAM_LOCAL_MODE="true", BOT_DATA_DIR=str(tmp_path)))
+
+
+def test_reference_limits_are_safe() -> None:
+    with pytest.raises(ConfigError):
+        Settings.from_env(minimal_env(MAX_REFERENCE_FILES="11"))
+    with pytest.raises(ConfigError):
+        Settings.from_env(minimal_env(REFERENCE_FILE_LIMIT_MB="50", MAX_REFERENCE_TOTAL_MB="40"))
+
+
+def test_cookie_import_settings(tmp_path) -> None:
+    settings = Settings.from_env(
+        minimal_env(
+            BOT_DATA_DIR=str(tmp_path / "data"),
+            COOKIE_DIR=str(tmp_path / "cookies"),
+            COOKIE_SCAN_INTERVAL_SECONDS="0",
+            COOKIE_DELETE_MESSAGE="false",
+            COOKIE_MAX_FILE_KB="128",
+        )
+    )
+    assert settings.cookie_dir == tmp_path / "cookies"
+    assert settings.cookie_scan_interval_seconds == 0
+    assert settings.cookie_delete_message is False
+    assert settings.cookie_max_file_kb == 128
+    assert settings.cookie_max_file_bytes == 128 * 1024
+
+    with pytest.raises(ConfigError):
+        Settings.from_env(minimal_env(COOKIE_SCAN_INTERVAL_SECONDS="-1"))
+    with pytest.raises(ConfigError):
+        Settings.from_env(minimal_env(COOKIE_MAX_FILE_KB="0"))
+
+
+def test_log_level_validation() -> None:
+    with pytest.raises(ConfigError):
+        Settings.from_env(minimal_env(LOG_LEVEL="VERBOSE"))
+
+
+def test_secrets_are_not_in_repr(tmp_path) -> None:
+    settings = Settings.from_env(
+        minimal_env(
+            MUSE_API_KEY="super-secret-api-key",
+            BOT_DATA_DIR=str(tmp_path),
+        )
+    )
+    assert "super-secret-api-key" not in repr(settings)
+    assert "123:token" not in repr(settings)

@@ -1,0 +1,72 @@
+"""Shared constants for the Telegram bot."""
+
+from __future__ import annotations
+
+DEFAULT_CHAT_MODEL = "muse-spark"
+DEFAULT_IMAGE_MODEL = "muse-image-2.0"
+DEFAULT_VIDEO_MODEL = "muse-video-2.0"
+
+IMAGE_RATIOS = ("1:1", "4:3", "3:4", "16:9", "9:16")
+VIDEO_RATIOS = ("21:9", "16:9", "4:3", "1:1", "3:4", "9:16")
+VIDEO_DURATIONS = (4, 6, 8, 10, 15, 20, 30)
+VIDEO_MIN_SECONDS = 4
+VIDEO_MAX_SECONDS = 30
+VIDEO_MODES = ("auto", "edit", "extend")
+
+DEFAULT_IMAGE_RATIO = "1:1"
+DEFAULT_VIDEO_RATIO = "16:9"
+DEFAULT_VIDEO_DURATION = 6
+DEFAULT_VIDEO_MODE = "auto"
+
+MAX_REFERENCE_FILES = 10
+
+JOB_KIND_IMAGE = "image"
+JOB_KIND_VIDEO = "video"
+
+JOB_STATUS_QUEUED = "queued"
+JOB_STATUS_SUBMITTING = "submitting"
+JOB_STATUS_PROCESSING = "processing"
+JOB_STATUS_DELIVERING = "delivering"
+JOB_STATUS_COMPLETED = "completed"
+JOB_STATUS_FAILED = "failed"
+
+JOB_ACTIVE_STATUSES = (
+    JOB_STATUS_QUEUED,
+    JOB_STATUS_SUBMITTING,
+    JOB_STATUS_PROCESSING,
+    JOB_STATUS_DELIVERING,
+)
+JOB_TERMINAL_STATUSES = (JOB_STATUS_COMPLETED, JOB_STATUS_FAILED)
+JOB_STATUSES = JOB_ACTIVE_STATUSES + JOB_TERMINAL_STATUSES
+
+JOB_STATUS_LABELS = {
+    JOB_STATUS_QUEUED: "排队中",
+    JOB_STATUS_SUBMITTING: "提交中",
+    JOB_STATUS_PROCESSING: "生成中",
+    JOB_STATUS_DELIVERING: "发送中",
+    JOB_STATUS_COMPLETED: "已完成",
+    JOB_STATUS_FAILED: "失败",
+}
+
+JOB_STATUS_ICONS = {
+    JOB_STATUS_QUEUED: "⏳",
+    JOB_STATUS_SUBMITTING: "📤",
+    JOB_STATUS_PROCESSING: "🎬",
+    JOB_STATUS_DELIVERING: "📨",
+    JOB_STATUS_COMPLETED: "✅",
+    JOB_STATUS_FAILED: "❌",
+}
+
+VIDEO_MODE_LABELS = {
+    "auto": "自动",
+    "edit": "编辑参考视频",
+    "extend": "续拍参考视频",
+}
+
+DEFAULT_SYSTEM_PROMPT = (
+    "你是一个准确、友善、注重细节的 AI 助手。请使用用户当前使用的语言回答；不确定时明确说明，不要编造。"
+)
+
+TELEGRAM_MAX_MESSAGE = 4096
+TELEGRAM_MAX_CAPTION = 1024
+TELEGRAM_PHOTO_LIMIT_BYTES = 10 * 1024 * 1024
