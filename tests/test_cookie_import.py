@@ -72,7 +72,7 @@ class FakeMuseClient:
 def make_settings(tmp_path: Path, **overrides: str) -> Settings:
     env = {
         "TELEGRAM_BOT_TOKEN": "123:token",
-        "MUSE_API_BASE": "http://muse2api:18610/v1",
+        "MUSE_API_BASE": "http://muse2api:10625/v1",
         "MUSE_API_KEY": "m2a_test",
         "BOT_DATA_DIR": str(tmp_path / "data"),
         "COOKIE_DIR": str(tmp_path / "cookies"),

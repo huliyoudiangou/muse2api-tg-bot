@@ -90,7 +90,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $port = Read-EnvValue "MUSE2API_HOST_PORT"
-if ([string]::IsNullOrWhiteSpace($port)) { $port = "18610" }
+if ([string]::IsNullOrWhiteSpace($port)) { $port = "10625" }
 Write-Host ""
 Write-Host "启动完成。管理面板：http://127.0.0.1:$port/admin"
 Write-Host "把导出的 Muse Cookie .txt/.json 放入 $(Join-Path $root 'cookie-inbox')，Bot 会自动导入；也可以私聊发送给 Bot。"

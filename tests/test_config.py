@@ -8,7 +8,7 @@ from muse2api_bot.config import ConfigError, Settings, normalize_api_base
 def minimal_env(**overrides: str) -> dict[str, str]:
     env = {
         "TELEGRAM_BOT_TOKEN": "123:token",
-        "MUSE_API_BASE": "http://muse2api:18610/v1",
+        "MUSE_API_BASE": "http://muse2api:10625/v1",
         "MUSE_API_KEY": "m2a_test",
     }
     env.update(overrides)
@@ -17,7 +17,12 @@ def minimal_env(**overrides: str) -> dict[str, str]:
 
 def test_required_bot_token() -> None:
     with pytest.raises(ConfigError, match="TELEGRAM_BOT_TOKEN"):
-        Settings.from_env({"MUSE_API_BASE": "http://muse2api:18610"})
+        Settings.from_env({"MUSE_API_BASE": "http://muse2api:10625"})
+
+
+def test_default_muse_api_base_uses_10625() -> None:
+    settings = Settings.from_env({"TELEGRAM_BOT_TOKEN": "1:t"})
+    assert settings.muse_api_base == "http://muse2api:10625/v1"
 
 
 def test_legacy_names_and_numeric_settings() -> None:
@@ -25,7 +30,7 @@ def test_legacy_names_and_numeric_settings() -> None:
         {
             "TG_TOKEN": "1:legacy-token",
             "ALLOWED_UID": "123",
-            "MUSE_BASE": "http://localhost:18610",
+            "MUSE_BASE": "http://localhost:10625",
             "MUSE_KEY": "legacy-key",
             "MAX_HISTORY": "12",
             "TG_PROXY": "socks5://127.0.0.1:1080",
@@ -35,7 +40,7 @@ def test_legacy_names_and_numeric_settings() -> None:
     )
     assert settings.telegram_bot_token == "1:legacy-token"
     assert settings.allowed_user_ids == frozenset({123})
-    assert settings.muse_api_base == "http://localhost:18610/v1"
+    assert settings.muse_api_base == "http://localhost:10625/v1"
     assert settings.muse_api_key == "legacy-key"
     assert settings.max_history_messages == 12
     assert settings.auto_intent is False

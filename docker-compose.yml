@@ -21,7 +21,7 @@ services:
     environment:
       MUSE2API_KEY: ${MUSE2API_KEY:-}
       MUSE2API_HOST: 0.0.0.0
-      MUSE2API_PORT: 18610
+      MUSE2API_PORT: ${MUSE2API_PORT:-10625}
       MUSE2API_PUBLIC_BASE: ${MUSE2API_PUBLIC_BASE:-}
       MUSE2API_CONCURRENCY: ${MUSE2API_CONCURRENCY:-2}
       MUSE2API_IMAGE_TIMEOUT: ${MUSE2API_IMAGE_TIMEOUT:-240}
@@ -32,9 +32,9 @@ services:
     volumes:
       - muse2api_data:/app/data
     ports:
-      - "${MUSE2API_BIND:-127.0.0.1}:${MUSE2API_HOST_PORT:-18610}:18610"
+      - "${MUSE2API_BIND:-127.0.0.1}:${MUSE2API_HOST_PORT:-10625}:${MUSE2API_PORT:-10625}"
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:18610/healthz >/dev/null"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:$${MUSE2API_PORT}/healthz >/dev/null"]
       interval: 15s
       timeout: 5s
       retries: 20
@@ -63,7 +63,7 @@ services:
       TELEGRAM_LOCAL_MODE: ${TELEGRAM_LOCAL_MODE:-false}
       TELEGRAM_DROP_PENDING_UPDATES: ${TELEGRAM_DROP_PENDING_UPDATES:-false}
       TELEGRAM_REQUEST_TIMEOUT_SECONDS: ${TELEGRAM_REQUEST_TIMEOUT_SECONDS:-180}
-      MUSE_API_BASE: ${MUSE_API_BASE:-http://muse2api:18610/v1}
+      MUSE_API_BASE: ${MUSE_API_BASE:-http://muse2api:${MUSE2API_PORT:-10625}/v1}
       MUSE_API_KEY: ${MUSE2API_KEY:-}
       MUSE_API_KEY_FILE: /muse2api-data/muse2api.key
       MUSE_PUBLIC_BASE: ${MUSE_PUBLIC_BASE:-${MUSE2API_PUBLIC_BASE:-}}

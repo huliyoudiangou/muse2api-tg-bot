@@ -127,7 +127,7 @@ class Settings:
     telegram_request_timeout_seconds: int = 180
     telegram_drop_pending_updates: bool = False
 
-    muse_api_base: str = "http://muse2api:18610/v1"
+    muse_api_base: str = "http://muse2api:10625/v1"
     muse_api_key: str = field(default="", repr=False)
     muse_api_key_file: Path | None = None
     muse_public_base: str = ""
@@ -280,7 +280,7 @@ class Settings:
                 False,
             ),
             muse_api_base=normalize_api_base(
-                _first(env, "MUSE_API_BASE", "MUSE_BASE", default="http://muse2api:18610/v1")
+                _first(env, "MUSE_API_BASE", "MUSE_BASE", default="http://muse2api:10625/v1")
             ),
             muse_api_key=_first(env, "MUSE_API_KEY", "MUSE_KEY"),
             muse_api_key_file=api_key_file,

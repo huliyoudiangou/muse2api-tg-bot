@@ -76,7 +76,7 @@ fi
 docker compose up -d --build
 
 echo
-echo "启动完成。管理面板：http://127.0.0.1:$(read_env MUSE2API_HOST_PORT | sed 's/^$/18610/')/admin"
+echo "启动完成。管理面板：http://127.0.0.1:$(read_env MUSE2API_HOST_PORT | sed 's/^$/10625/')/admin"
 echo "把导出的 Muse Cookie .txt/.json 放入 $ROOT/cookie-inbox/，Bot 会自动导入；也可以私聊发送给 Bot。"
 echo "使用 /cookies 查看 Cookie 导入状态，使用 docker compose logs -f tg-bot 查看机器人日志。"
 echo "如果 MUSE2API_BIND 设为 0.0.0.0 或配置了反向代理，请从对应地址访问管理面板。"

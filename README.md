@@ -33,8 +33,8 @@ flowchart LR
     V -. 只读挂载共享密钥 .-> B
 ```
 
-- `tg-bot` 只通过内网 `http://muse2api:18610/v1` 访问 API。
-- `muse2api` 默认只把管理面板映射到宿主机 `127.0.0.1:18610`。
+- `tg-bot` 只通过内网 `http://muse2api:10625/v1` 访问 API。
+- `muse2api` 默认只把管理面板映射到宿主机 `127.0.0.1:10625`。
 - Bot 不依赖数据库服务，使用本地 SQLite，适合单实例部署。
 
 ## 快速开始
@@ -88,15 +88,15 @@ docker compose exec muse2api cat /app/data/muse2api.key
 
 ### 登录管理面板并导入账号
 
-管理面板默认地址：<http://127.0.0.1:18610/admin>
+管理面板默认地址：<http://127.0.0.1:10625/admin>
 
 如果部署在远程服务器，推荐 SSH 隧道：
 
 ```bash
-ssh -L 18610:127.0.0.1:18610 user@your-server
+ssh -L 10625:127.0.0.1:10625 user@your-server
 ```
 
-然后在本机浏览器打开 `http://127.0.0.1:18610/admin`，粘贴 `.env` 中的 `MUSE2API_KEY`（或上面的自动生成密钥）。
+然后在本机浏览器打开 `http://127.0.0.1:10625/admin`，粘贴 `.env` 中的 `MUSE2API_KEY`（或上面的自动生成密钥）。
 
 ### 获取 Muse Cookie
 
@@ -366,7 +366,7 @@ TELEGRAM_LOCAL_MODE=true
 | `MUSE_CHAT_MODEL` | `muse-spark` | 对话模型 |
 | `MUSE_IMAGE_MODEL` | `muse-image-2.0` | 图片模型 |
 | `MUSE_VIDEO_MODEL` | `muse-video-2.0` | 视频模型 |
-| `MUSE_API_BASE` | `http://muse2api:18610/v1` | Bot 访问的 API 地址 |
+| `MUSE_API_BASE` | `http://muse2api:10625/v1` | Bot 访问的 API 地址 |
 | `MUSE_API_KEY` | 读取共享密钥 | 直接指定 Muse2API Key（Compose 默认传 `MUSE2API_KEY`） |
 | `MUSE_API_KEY_FILE` | `/muse2api-data/muse2api.key` | 共享密钥文件路径 |
 | `MUSE_PUBLIC_BASE` | 空 | 大文件下载链接的外部访问前缀；可由 `MUSE_PUBLIC_BASE` 或 `MUSE2API_PUBLIC_BASE` 提供 |
@@ -377,12 +377,15 @@ TELEGRAM_LOCAL_MODE=true
 |---|---|---|
 | `MUSE2API_KEY` | 空 | 固定管理/API 密钥；空则自动生成并保存到数据卷 |
 | `MUSE2API_BIND` | `127.0.0.1` | 管理面板在宿主机上的绑定地址 |
-| `MUSE2API_HOST_PORT` | `18610` | 宿主机端口 |
+| `MUSE2API_HOST_PORT` | `10625` | 宿主机端口（默认映射 `10625:10625`） |
+| `MUSE2API_PORT` | `10625` | 容器内监听端口；Bot 和健康检查会跟随此值 |
 | `MUSE2API_PUBLIC_BASE` | 空 | 公开访问前缀，用于生成可访问媒体链接 |
 | `MUSE2API_CONCURRENCY` | `2` | 上游最大并发任务数 |
 | `MUSE2API_IMAGE_TIMEOUT` | `240` | 上游生图超时（秒） |
 | `MUSE2API_VIDEO_TIMEOUT` | `600` | 上游视频超时（秒） |
 | `MUSE2API_CHAT_TIMEOUT` | `300` | 上游对话超时（秒） |
+
+默认端口映射为 `127.0.0.1:10625:10625`。如需改端口，在 `.env` 中设置 `MUSE2API_HOST_PORT`（宿主机）和 `MUSE2API_PORT`（容器内）；例如两边都用 `18080` 时写 `18080:18080`。只改宿主机端口时，容器内保持 `10625` 即可。Compose 中 Bot 的 `MUSE_API_BASE` 会自动跟随 `MUSE2API_PORT`，健康检查也会使用该端口，不需要手工改。只有连接外部 Muse2API 时才需要单独设置 `MUSE_API_BASE`。
 
 其余上游变量及其含义见 `vendor/muse2api/.env.example` 和 `vendor/muse2api/README.md`。
 
@@ -427,7 +430,7 @@ ALLOWED_USER_IDS=你的ID,其他允许的用户ID
 4. 管理面板默认只绑定 `127.0.0.1`；确需公网暴露时，务必加 HTTPS 反向代理和访问控制。
 5. `.env.example` 中的 `MUSE2API_KEY` 会被 Compose 显式传入。若使用管理面板的自动生成密钥，Bot 重启时会重新读取；轮换密钥后需要重启 Bot 才能生效。
 6. 若需要对外提供 API 给其他用户，建议使用 Muse2API 上游推荐的前置网关方案，为下游发放独立前置 Key，不要把本管理 Key 交给第三方。
-7. 生产环境建议设置 `DOCKER-USER`/防火墙规则，只让反向代理访问 18610。
+7. 生产环境建议设置 `DOCKER-USER`/防火墙规则，只让反向代理访问 10625（或你自定义的 `MUSE2API_HOST_PORT`）。
 8. **保护 Cookie 文件夹和 Telegram 消息**。`cookie-inbox/` 只读挂载并默认不进入 Git；导入成功的 Cookie 消息默认删除（`COOKIE_DELETE_MESSAGE=true`），但发送后仍可能留在 Telegram 服务器或对方设备上，请只在私聊中使用。
 
 ## 更新
