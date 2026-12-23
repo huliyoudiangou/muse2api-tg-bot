@@ -35,8 +35,17 @@ jobs:
       - name: Tests
         run: pytest -q
 
-      - name: Check delayed video delivery and terminal errors
-        run: python vendor/muse2api/tests/test_video_late_attachment.py
+      - name: Check upstream video and upload regressions
+        run: |
+          for test in \
+            vendor/muse2api/tests/test_video_late_attachment.py \
+            vendor/muse2api/tests/test_video_status_bubble.py \
+            vendor/muse2api/tests/test_video_in_progress_and_failover.py \
+            vendor/muse2api/tests/test_delivery_and_claim_retry.py \
+            vendor/muse2api/tests/test_image_inline_budget.py \
+            vendor/muse2api/tests/test_muse_video_delivery.py; do
+            python "$test"
+          done
 
       - name: Validate Compose
         env:

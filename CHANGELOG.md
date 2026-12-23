@@ -2,12 +2,16 @@
 
 ## Unreleased
 
-- Keep waiting for a real video after unfamiliar acknowledgements, including
-  “收到，16:9 横屏、6 秒，小猫钓鱼 — 直接生成。” A disappearing reply no longer
-  triggers a resend or a stale page-level error. Explicit failures and the
-  original deadline still apply. Image behavior is unchanged.
-- Added an offline delivery test using the bundled API, bot queue, video content
-  download and a simulated Telegram upload.
+- Updated bundled Muse2API from v1.6.18 to **v1.6.19**, including 8 MiB inline
+  reference-image pre-compression, fast composer rejection detection, weekly
+  video quota failover, proxy-diverse delivery retries, completion-claim grace
+  handling, and GitHub acceleration settings for update checks.
+- Re-applied our video acknowledgement / disappearing-bubble / debugging
+  patches on top of v1.6.19 so familiar and arbitrary short replies continue
+  waiting for the real video while explicit failures still surface.
+- Exposed `MUSE2API_DELIVERY_RETRIES`, `GITHUB_PROXY_PREFIX`,
+  `GITHUB_UPDATE_PROXY` and `MUSE2API_GITHUB_TIMEOUT` in Compose and `.env.example`.
+- Added upstream v1.6.19 regression scripts to CI.
 
 ## 2.1.0
 

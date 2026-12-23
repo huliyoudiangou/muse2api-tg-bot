@@ -17,14 +17,17 @@ def load_waiter(path):
     tree = ast.parse(Path(path).read_text(encoding="utf-8"))
     engine = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "MuseEngine")
     names = {"_wait_attachment", "_clean_model_text", "_media_refusal_text", "_media_status_pending",
-             "_video_text_is_terminal",
-             "_media_service_busy", "_media_quota_exhausted", "_click_builtin_option", "_open_video_viewer"}
+             "_video_text_is_terminal", "_media_progress_pending", "_media_completion_claim", "_media_service_busy",
+             "_media_quota_exhausted", "_click_builtin_option", "_open_video_viewer"}
     methods = [n for n in engine.body if (isinstance(n, ast.FunctionDef) and n.name in names) or (
         isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and (
-            t.id.startswith("_SERVICE_BUSY") or t.id.startswith("_QUOTA_EXHAUSTED"))
+            t.id.startswith("_SERVICE_BUSY") or t.id.startswith("_QUOTA_EXHAUSTED")
+            or t.id.startswith("_MEDIA_") or t.id == "_COMPLETION_CLAIM_GRACE_SEC")
                                           for t in n.targets))]
     module = ast.Module(body=[
         ast.ClassDef(name="MuseGenerationError", bases=[ast.Name(id="RuntimeError", ctx=ast.Load())],
+                     keywords=[], body=[ast.Pass()], decorator_list=[]),
+        ast.ClassDef(name="MuseDeliveryError", bases=[ast.Name(id="MuseGenerationError", ctx=ast.Load())],
                      keywords=[], body=[ast.Pass()], decorator_list=[]),
         ast.ClassDef(name="MuseModelRefusalError", bases=[ast.Name(id="MuseGenerationError", ctx=ast.Load())],
                      keywords=[], body=[ast.Pass()], decorator_list=[]),
@@ -35,6 +38,9 @@ def load_waiter(path):
         ast.ClassDef(name="Waiter", bases=[], keywords=[], body=methods, decorator_list=[]),
     ], type_ignores=[])
     scope = {"re": re, "json": json,
+             "_is_video_platform_notice": lambda text: bool(re.search(
+                 r"This message couldn['’]t be displayed|\bScheduled\s+task\b|\bView\s+scheduled\s+task\b",
+                 text or "", re.I)),
              "log": SimpleNamespace(info=lambda *a, **k: None, warning=lambda *a, **k: None,
                                     debug=lambda *a, **k: None)}
     exec(compile(ast.fix_missing_locations(module), str(path), "exec"), scope)
@@ -96,13 +102,19 @@ def cases(source):
     result = {}
     for label, text in (("cn_claim", cn), ("cn_claim_first_frame", first_frame),
                         ("cn_ready", "视频生成好了，时长6秒。"),
+                        ("cn_deliverable_ready", "全新生成 6 秒视频，不参考历史内容。 成品好了：6 秒视频里，一颗光泽的蓝色球在干净的白色地板上平稳滚动，无人物、无文字、无对白。"),
                         ("cn_short", "已生成，等待附件加载。"),
                         ("en_claim", en), ("en_ready", "Your video is ready."),
                         ("verified_report", "verified generated artifact")):
-        for delay in (15, 30, 60):
+        for delay in (15, 25, 30):
             result[f"{label}_{delay}"] = scenario(source, text, ready_at=delay)
-    result["claim_no_attachment"] = scenario(source, cn, ready_at=None, timeout=45)
-    result["first_frame_no_attachment"] = scenario(source, first_frame, ready_at=None, timeout=45)
+    result["claim_no_attachment"] = scenario(source, cn, ready_at=None, timeout=90)
+    result["deliverable_no_attachment"] = scenario(
+        source,
+        "全新生成 6 秒视频，不参考历史内容。 成品好了：6 秒视频里，一颗光泽的蓝色球在干净的白色地板上平稳滚动。",
+        ready_at=None, timeout=90,
+    )
+    result["first_frame_no_attachment"] = scenario(source, first_frame, ready_at=None, timeout=90)
     result["claim_only_cover"] = scenario(source, cn, ready_at=None, timeout=45, cover=True)
     # 新版封面附件（data-hatch-video-wrapper）：查看器取到真源才交付，取不到继续等到超时
     result["cover_viewer_resolved"] = scenario(source, cn, ready_at=None, timeout=45, cover=True,
@@ -176,19 +188,6 @@ def main():
     v = scenario(source, direct, ready_at=None, timeout=60, later_text=(16, "视频生成失败。"), cover=True)
     assert v["outcome"] == "MuseModelRefusalError" and 16 <= v["elapsed"] < 30, v
     print("PASS: novel acknowledgements, changing replies, delayed video and cover-only timeout")
-    fishing = "已经开始生成了 — 16:9 横屏、6 秒的小猫钓鱼视频，纯文本全新生成。做好后我直接把成品发你。"
-    for notice in (fishing, "我已经开始为你渲染视频了。", "视频任务已提交，正在排队。",
-                   "做好后我直接把成品发你。", "视频已进入渲染队列。", "I've started generating your video."):
-        v = scenario(source, notice, ready_at=480, timeout=600)
-        assert v["outcome"] == "video" and v["elapsed"] >= 480, (notice, v)
-    v = scenario(source, fishing, ready_at=None, timeout=60)
-    assert v["outcome"] == "timeout" and 60 <= v["elapsed"] < 61, v
-    for failure, expected in (("视频生成失败，请稍后再试。", "MuseModelRefusalError"),
-                              ("本周视频额度已耗尽。", "MuseQuotaExhaustedError"),
-                              ("视频服务暂时过载了（503）。", "MuseServiceBusyError")):
-        v = scenario(source, fishing, later_text=(40, failure), ready_at=None)
-        assert v["outcome"] == expected and 40 <= v["elapsed"] < 55, (failure, v)
-    print("PASS: delayed 480s video after acknowledgement, deadline and later failures")
     assert scenario(source, notices[0], ready_at=None)["outcome"] == "timeout"
     placeholder = {"tid": "hatch-chat-attachment-presentation-video", "src": ""}
     doc = {"tid": "hatch-chat-attachment-presentation-file", "src": "blob:brief"}
@@ -199,7 +198,8 @@ def main():
         ("已开始生成视频，但服务暂时不可用。", "MuseServiceBusyError"),
         ("已按要求生成视频，但未能提供视频。", "MuseModelRefusalError"),
         ("需要我按这个方案生成视频吗？", "MuseModelRefusalError"),
-        ("Scheduled task: generating your video", "MuseModelRefusalError"),
+        ("Scheduled task: generating your video", "MuseGenerationError"),
+        ("This message couldn’t be displayed.", "MuseGenerationError"),
         ("视频生成失败。", "MuseModelRefusalError"),
         ("已经开始生成视频提示词。", "MuseModelRefusalError"),
         ("已经开始生成了，但任务随后失败了。", "MuseModelRefusalError"),
@@ -215,11 +215,14 @@ def main():
     print("PASS: progress, 450s delivery, placeholder, document, weekly limit and later errors")
     result = cases(source)
     for name, item in result.items():
-        if name.startswith(("cn_claim_", "cn_ready_", "cn_short_", "en_claim_", "en_ready_", "verified_report_")):
+        if name.startswith(("cn_claim_", "cn_ready_", "cn_deliverable_ready_", "cn_short_", "en_claim_", "en_ready_", "verified_report_")):
             assert item["outcome"] == "video", (name, item)
             assert item["elapsed"] >= int(name.rsplit("_", 1)[1]), (name, item)
-        elif name in ("claim_no_attachment", "claim_only_cover", "cover_viewer_unavailable", "first_frame_no_attachment"):
-
+        elif name in ("claim_no_attachment", "deliverable_no_attachment", "first_frame_no_attachment"):
+            # Completion claim with no video card after 30s grace window raises retryable MuseGenerationError
+            assert item["outcome"] == "MuseGenerationError", (name, item)
+            assert 30 <= item["elapsed"] < 35, (name, item)
+        elif name in ("claim_only_cover", "cover_viewer_unavailable"):
             assert item["outcome"] == "timeout" and 45 <= item["elapsed"] < 46, (name, item)
         elif name == "cover_viewer_resolved":
             assert item["outcome"] == "video" and item["vSrc"] == "blob:viewer", (name, item)

@@ -8,7 +8,7 @@
 
 | 能力 | 旧 Bot | 本项目 |
 |---|---|---|
-| Muse2API 版本 | 按旧接口写死 | 当前内置 **v1.6.18**，并对齐其最新接口 |
+| Muse2API 版本 | 按旧接口写死 | 当前内置 **v1.6.19**，并对齐其最新接口 |
 | 生图 | 同步请求，长耗时容易断 | `POST /v1/images/tasks` 异步任务 + 轮询 + `Idempotency-Key` |
 | 视频时长/画幅 | 3–15 秒、最多两种画幅 | 4–30 秒、6 种画幅、视频编辑/续拍 |
 | 参考素材 | 单图 | 最多 10 个图片/视频/音频/PDF/Word，相册批处理 |
@@ -389,6 +389,10 @@ TELEGRAM_LOCAL_MODE=true
 | `MUSE2API_IMAGE_TIMEOUT` | `240` | 上游生图超时（秒） |
 | `MUSE2API_VIDEO_TIMEOUT` | `600` | 上游视频超时（秒） |
 | `MUSE2API_CHAT_TIMEOUT` | `300` | 上游对话超时（秒） |
+| `MUSE2API_DELIVERY_RETRIES` | `1` | 提示词未确认送达时的换号重试次数 |
+| `GITHUB_PROXY_PREFIX` | 空 | 仅用于版本检查/升级的 GitHub 加速前缀；配置 `GITHUB_TOKEN` 时默认禁用 |
+| `GITHUB_UPDATE_PROXY` | 空 | 仅用于更新链路的 HTTP/HTTPS/SOCKS5 代理 |
+| `MUSE2API_GITHUB_TIMEOUT` | `12` | GitHub 版本检查/升级单次请求超时（秒） |
 
 默认端口映射为 `127.0.0.1:10625:10625`。如需改端口，在 `.env` 中设置 `MUSE2API_HOST_PORT`（宿主机）和 `MUSE2API_PORT`（容器内）；例如两边都用 `18080` 时写 `18080:18080`。只改宿主机端口时，容器内保持 `10625` 即可。Compose 中 Bot 的 `MUSE_API_BASE` 会自动跟随 `MUSE2API_PORT`，健康检查也会使用该端口，不需要手工改。只有连接外部 Muse2API 时才需要单独设置 `MUSE_API_BASE`。
 
@@ -407,7 +411,7 @@ TELEGRAM_LOCAL_MODE=true
   APT_MIRROR=https://mirrors.aliyun.com
   ```
 
-  也可在宿主机配置 Docker daemon 的 `registry-mirrors`。镜像源可用性取决于你的网络，请替换为实际可访问的地址。`vendor/muse2api/Dockerfile` 增加了 `PYTHON_BASE`、`APT_MIRROR` 构建参数、apt 重试配置，并让 uvicorn 监听 `MUSE2API_PORT`（默认 18610，Compose 覆盖为 10625）。内置引擎基于 v1.6.18，另含视频进度识别修复和媒体诊断改动。
+  也可在宿主机配置 Docker daemon 的 `registry-mirrors`。镜像源可用性取决于你的网络，请替换为实际可访问的地址。`vendor/muse2api/Dockerfile` 增加了 `PYTHON_BASE`、`APT_MIRROR` 构建参数、apt 重试配置，并让 uvicorn 监听 `MUSE2API_PORT`（默认 18610，Compose 覆盖为 10625）。内置引擎基于 v1.6.19，另叠加了视频文本确认等待、页面气泡消失保护和调试转储补丁，保留上游的 8 MiB 参考图预压缩、周额度换号、异代理故障转移等新功能。
 
 ## 群聊使用
 
@@ -580,6 +584,7 @@ entrypoint.sh       # 读取共享密钥并降权运行
 ## 已知边界
 
 - 只支持 Telegram Bot 的长轮询，一个 Bot Token 同时只能运行一个 Bot 实例。
+- 内置 Muse2API 升级时，上游 `engine.py` 的视频等待/回复判定若有变化，需要重新核对随本项目维护的本地补丁；不要把上游文件直接覆盖成未适配版本。
 - 不支持在 Bot 内取消 Muse 服务端任务；目前只支持查看任务状态和限制任务数。
 - 群聊对话历史按群和成员分开，画幅、系统提示词、任务列表按群共享；在群里发送的内容仍对其他群员可见。
 - 所有成员共享全局并发上限（问答和媒体合计默认 2 个），不保证每人各有一个名额；实际并发还受上游账号和服务限制。
