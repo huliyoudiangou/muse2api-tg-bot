@@ -389,10 +389,12 @@ TELEGRAM_LOCAL_MODE=true
 | `MUSE2API_IMAGE_TIMEOUT` | `240` | 上游生图超时（秒） |
 | `MUSE2API_VIDEO_TIMEOUT` | `600` | 上游视频超时（秒） |
 | `MUSE2API_CHAT_TIMEOUT` | `300` | 上游对话超时（秒） |
-| `MUSE2API_DELIVERY_RETRIES` | `1` | 提示词未确认送达时的换号重试次数 |
-| `GITHUB_PROXY_PREFIX` | 空 | 仅用于版本检查/升级的 GitHub 加速前缀；配置 `GITHUB_TOKEN` 时默认禁用 |
-| `GITHUB_UPDATE_PROXY` | 空 | 仅用于更新链路的 HTTP/HTTPS/SOCKS5 代理 |
-| `MUSE2API_GITHUB_TIMEOUT` | `12` | GitHub 版本检查/升级单次请求超时（秒） |
+| `MUSE2API_DELIVERY_RETRIES` | `1` | 提示词未确认送达时的额外换号重试次数，优先换不同代理出口 |
+| `GITHUB_PROXY_PREFIX` | 空 | 仅用于管理台版本检查的 GitHub 加速前缀；Compose 已禁用容器内一键升级，配置 `GITHUB_TOKEN` 时默认禁用前缀 |
+| `GITHUB_UPDATE_PROXY` | 空 | 仅用于管理台版本检查的 HTTP/HTTPS/SOCKS5 代理 |
+| `MUSE2API_GITHUB_TIMEOUT` | `12` | 管理台 GitHub 版本检查单次请求超时（秒） |
+
+说明：Compose 传入 `MUSE2API_MANAGED_DEPLOYMENT=1`，容器内的“一键升级”已禁用，避免直接改容器内代码导致镜像与数据不一致。更新应使用 `git pull` + `docker compose up -d --build`。上面三个 GitHub 变量只影响管理台读取远端版本/更新信息，不会修改你的镜像或影响 Muse/Chromium 业务流量。
 
 默认端口映射为 `127.0.0.1:10625:10625`。如需改端口，在 `.env` 中设置 `MUSE2API_HOST_PORT`（宿主机）和 `MUSE2API_PORT`（容器内）；例如两边都用 `18080` 时写 `18080:18080`。只改宿主机端口时，容器内保持 `10625` 即可。Compose 中 Bot 的 `MUSE_API_BASE` 会自动跟随 `MUSE2API_PORT`，健康检查也会使用该端口，不需要手工改。只有连接外部 Muse2API 时才需要单独设置 `MUSE_API_BASE`。
 
