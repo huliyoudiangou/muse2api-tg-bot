@@ -2484,7 +2484,41 @@ class MuseEngine:
             if upload:
                 shutil.rmtree(upload["dir"], ignore_errors=True)
 
+    _TEXT_WITH_LINKS_JS = r"""
+      function extractBubbleText(b){
+        var clone = b.cloneNode(true);
+        var links = [].slice.call(clone.querySelectorAll('a[href]'));
+        for (var k = 0; k < links.length; k++) {
+          var a = links[k];
+          var rawHref = a.getAttribute('href') || '';
+          var href = '';
+          try { href = new URL(rawHref, location.href).href; } catch(e) { href = ''; }
+          if (!/^https?:\/\//i.test(href)) continue;
+          var label = (a.textContent || '').replace(/\s+/g, ' ').trim();
+          var span = document.createElement('span');
+          if (!label || label === href || label.indexOf(href) !== -1) {
+            span.textContent = href;
+          } else if (/^\d+$/.test(label)) {
+            span.textContent = '[' + label + '](' + href + ')';
+          } else {
+            span.textContent = label + ' (' + href + ')';
+          }
+          a.parentNode.replaceChild(span, a);
+        }
+        var holder = document.createElement('div');
+        holder.setAttribute('style', 'position:fixed;left:-100000px;top:0;width:' + Math.max(320, b.clientWidth || 640) + 'px;height:1px;overflow:hidden;visibility:hidden;');
+        holder.appendChild(clone);
+        var root = document.body || document.documentElement;
+        root.appendChild(holder);
+        var txt = '';
+        try { txt = clone.innerText || clone.textContent || ''; } catch(e) { txt = clone.textContent || ''; }
+        root.removeChild(holder);
+        return (txt || '').trim();
+      }
+    """
+
     _POLL_CHAT_TURN_JS = r"""(function(){
+      """ + _TEXT_WITH_LINKS_JS + r"""
       var scope = document.querySelector('main,[class*="chat-scroll"],[class*="hatch-chat-scroll"]') || document.body;
       var all = [].slice.call(scope.querySelectorAll('div[class*="hatch-chat-groupable-bubble"]'));
       var lastUser = -1;
@@ -2496,7 +2530,7 @@ class MuseEngine:
         var b = all[j];
         if (!/hatch-agent-bubble-bg/.test(b.className || '')) continue;
         if (b.closest('aside,nav')) continue;
-        var t = (b.innerText || '').trim();
+        var t = extractBubbleText(b);
         if (t) texts.push(t);
       }
       var stop = !!document.querySelector(

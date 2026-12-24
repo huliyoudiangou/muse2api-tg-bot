@@ -61,11 +61,24 @@ def relative_time(timestamp: float | None, *, now: float | None = None) -> str:
 
 
 def _find_split_point(text: str, limit: int) -> int:
+    cut = limit
     for marker in ("\n\n", "\n", "。", "！", "？", ". ", " "):
         index = text.rfind(marker, 0, limit)
         if index >= max(64, limit // 2):
-            return index + len(marker)
-    return limit
+            cut = index + len(marker)
+            break
+    # Never split a URL in half; break just before it (or right after its end).
+    url_start = max(text.rfind("https://", 0, cut), text.rfind("http://", 0, cut))
+    if url_start > 0:
+        url_end = url_start
+        while url_end < len(text) and not text[url_end].isspace() and text[url_end] not in ")]）】":
+            url_end += 1
+        if url_end > cut:
+            if url_start >= limit // 4:
+                return url_start
+            if url_end <= limit + 120:
+                return url_end
+    return cut
 
 
 def split_message(text: str, limit: int = TELEGRAM_MAX_MESSAGE - 196) -> list[str]:

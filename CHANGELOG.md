@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Preserve hyperlinks from Muse answer bubbles: inline `<a href>` URLs and
+  numeric citation links are extracted into `label (https://…)` / `[n](https://…)`
+  in plain text (Telegram renders the URLs clickable; link previews stay off).
+- Message splitting avoids breaking URLs across Telegram message boundaries.
+
 - Isolate conversation history, settings and pending locks by Telegram forum
   topic (`message_thread_id`) in addition to `(chat_id, member_id)`. New topics
   start with empty context instead of sharing prior questions from other topics.

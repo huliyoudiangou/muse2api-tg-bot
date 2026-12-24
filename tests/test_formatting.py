@@ -73,6 +73,16 @@ def test_job_formatting_escapes_prompt() -> None:
     assert "&lt;script&gt;" in jobs_text
 
 
+def test_split_message_does_not_cut_urls() -> None:
+    url = "https://www.reddit.com/r/popular/comments/abcdefgh/some_long_post_title_here/"
+    text = ("介绍文字" * 20 + "\n") + ("背景说明 " * 250) + url + "\n后续补充内容"
+    pieces = split_message(text, limit=300)
+    assert len(pieces) >= 2
+    joined = "".join(pieces)
+    assert url in joined, "URL was split across Telegram messages"
+    assert all(len(p) <= 420 for p in pieces)
+
+
 def test_chat_messages() -> None:
     messages = build_chat_messages(
         system_prompt="be nice",
