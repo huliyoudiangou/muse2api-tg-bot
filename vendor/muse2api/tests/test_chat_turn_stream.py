@@ -141,6 +141,26 @@ assert "Switching" not in r["text"] and "Open browser" not in r["text"], r["text
 assert r["elapsed"] > 90.0, r
 print("PASS: exact Switching/Open browser intermediate card waits for final Reddit answer")
 
+# 2e. Exact 22:58 screenshot after link patch: whitespace collapsed 'BrowserWorking'
+preface_gh = "我来查本周 GitHub 涨星最快的项目，并核对链接。"
+body_gh = "按 GitHub 官方 Trending「This week」榜，前五名是：\n\n1. Ray-lea/Argus (https://github.com/Ray-lea/Argus) — 本周 +11,651 星"
+for variant_work, variant_done in (
+    ("BrowserWorking", "Browser已完成 · Find top GitHub projects"),
+    ("Browser\nWorking", "Browser已完成 · Find top GitHub projects"),
+    ("Browser Working", "Browser 已完成"),
+):
+    r = run_timed_turn([
+        (0.0, 0.5, ([], False, False)),
+        (0.5, 2.0, ([preface_gh], True, False)),
+        (2.0, 40.0, ([preface_gh, variant_work], False, False)),
+        (40.0, 42.0, ([preface_gh, variant_done], False, False)),
+        (42.0, 90.0, ([preface_gh, variant_done, body_gh], False, False)),
+    ], timeout=150)
+    assert "error" not in r, (variant_work, r)
+    assert r["text"] == preface_gh + "\n\n" + body_gh, (variant_work, r["text"])
+    assert "Browser" not in r["text"], (variant_work, r["text"])
+print("PASS: collapsed 'BrowserWorking' and non-spaced card labels never leak or end turn early")
+
 # 2b. Only preface forever -> never deliver preface as a fake final answer
 r = run_timed_turn(
     [

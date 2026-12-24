@@ -2486,6 +2486,8 @@ class MuseEngine:
 
     _TEXT_WITH_LINKS_JS = r"""
       function extractBubbleText(b){
+        /* Fast path: bubbles without links keep their exact native innerText layout. */
+        if (!b.querySelector('a[href]')) return (b.innerText || '').trim();
         var clone = b.cloneNode(true);
         var links = [].slice.call(clone.querySelectorAll('a[href]'));
         for (var k = 0; k < links.length; k++) {
@@ -2506,7 +2508,7 @@ class MuseEngine:
           a.parentNode.replaceChild(span, a);
         }
         var holder = document.createElement('div');
-        holder.setAttribute('style', 'position:fixed;left:-100000px;top:0;width:' + Math.max(320, b.clientWidth || 640) + 'px;height:1px;overflow:hidden;visibility:hidden;');
+        holder.setAttribute('style', 'position:fixed;left:-100000px;top:0;width:' + Math.max(320, b.clientWidth || 640) + 'px;pointer-events:none;');
         holder.appendChild(clone);
         var root = document.body || document.documentElement;
         root.appendChild(holder);
@@ -2575,40 +2577,53 @@ class MuseEngine:
                 return i
         return n
 
-    _TOOL_CARD_HEADER_RE = re.compile(
-        r"^(?:browser(?:\s+tool)?|浏览器|search|web\s+search|bash|shell|terminal|python|"
-        r"computer|电脑|工具)$",
-        re.I,
-    )
-    _TOOL_CARD_BUTTON_RE = re.compile(
-        r"Open\s+(?:browser|preview|page|tab|website)|打开预览|在浏览器打开|查看网页|打开浏览器",
-        re.I,
-    )
+    @staticmethod
+    def _compact_card_text(text: str) -> str:
+        return re.sub(r"\s+", "", text or "")
 
     @classmethod
     def _is_tool_card_text(cls, text: str) -> bool:
-        """True for tool-run card UI text, regardless of its current action label.
+        """True for tool-run card UI text, tolerant of lost whitespace/newlines.
 
-        Handles 'Browser\\nWorking', 'Browser\\nSwitching...\\nOpen browser' and
-        completed variants without chasing every transient step verb.
+        Recognises 'Browser Working', 'Browser\\nWorking', 'BrowserWorking',
+        'Browser Switching... Open browser' and completed labels alike.
         """
         clean = (text or "").strip()
-        if not clean or len(clean) > 320:
+        compact = cls._compact_card_text(clean)
+        if not compact or len(compact) > 160:
             return False
-        lines = [ln.strip() for ln in clean.splitlines() if ln.strip()]
-        if not lines:
-            return False
-        if cls._TOOL_CARD_HEADER_RE.match(lines[0]):
+        low = compact.lower()
+        if "openbrowser" in low or "openpreview" in low or "打开预览" in compact:
             return True
-        # A card with an Open-browser / Open-preview action button is tool UI.
-        return len(lines) <= 8 and bool(cls._TOOL_CARD_BUTTON_RE.search(clean))
+        # Header must be a tool name right at the start of the bubble text.
+        for head in ("browser", "search", "websearch", "bash", "shell", "terminal",
+                     "python", "computer", "浏览器", "搜索工具", "电脑"):
+            if not low.startswith(head):
+                continue
+            rest = compact[len(head):]
+            if not rest:
+                return True
+            # Tool status/step labels are terse UI strings, not full sentences.
+            if "。" in rest and not re.search(r"^(?:working|已完成)", rest, re.I):
+                continue
+            if re.match(
+                    r"(?:working|switching|opening|visiting|navigating|loading|clicking|"
+                    r"scrolling|reading|typing|searching|running|fetching|completed|done|failed|"
+                    r"工作中|正在|进行中|已完成|完成|查询|搜索|打开|切换|访问|点击|加载|运行|浏览|执行)",
+                    rest, re.I):
+                return True
+            # Short label right after tool header with no sentence punctuation.
+            if len(rest) <= 40 and "。" not in rest and "，" not in rest:
+                return True
+        return False
 
     @classmethod
     def _is_tool_card_busy(cls, text: str) -> bool:
         if not cls._is_tool_card_text(text):
             return False
         # Any non-terminal card state (Working, Switching…, Visiting…) is still work.
-        return not bool(re.search(r"已完成|Completed|\bDone\b|Failed|失败", text, re.I))
+        compact = cls._compact_card_text(text)
+        return not bool(re.search(r"已完成|completed|done|failed|失败", compact, re.I))
 
     @classmethod
     def _collapse_chat_bubbles(cls, texts: list[str]) -> list[str]:

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fix link extraction mutating non-link bubble layout (`BrowserWorking` without
+  spaces bypassed tool-card filters). Bubbles without `<a href>` now use native
+  `innerText` unchanged, and tool-card matching strips whitespace before
+  matching so both `Browser Working` and `BrowserWorking` are recognised.
+
 - Preserve hyperlinks from Muse answer bubbles: inline `<a href>` URLs and
   numeric citation links are extracted into `label (https://…)` / `[n](https://…)`
   in plain text (Telegram renders the URLs clickable; link previews stay off).
