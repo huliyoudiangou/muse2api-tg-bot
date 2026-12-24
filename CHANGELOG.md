@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Clean up Telegram formatting for Muse answers: unwrap Muse redirect wrappers
+  (`https://muse.ai/...?u=…`) to the real target URL, restore `1. 2. 3.` numbers
+  and bullets dropped from `<ol>/<ul>` markers, and put a blank line between
+  numbered items (verified against real Chromium `<ol><li><p>` markup).
+
 - Wait through Muse's post-tool thinking gap: after a Browser/tool card reports
   completion, the model often stays silent for 10-40s before emitting the answer
   bubble. Idle completion limit after tool use is now 30s (was 8s), and

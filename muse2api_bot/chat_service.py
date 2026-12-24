@@ -15,7 +15,7 @@ from aiogram.types import Message
 from .concurrency import TaskLimiter
 from .config import Settings
 from .db import Database
-from .formatting import split_message, truncate
+from .formatting import format_chat_for_telegram, split_message, truncate
 from .muse_client import MuseAPIError, MuseClient, SnapshotText
 
 logger = logging.getLogger(__name__)
@@ -219,6 +219,7 @@ class ChatService:
                 now = time.monotonic()
                 if placeholder is not None and (now - last_edit >= STREAM_EDIT_INTERVAL or last_edit == 0.0):
                     preview = "".join(chunks)
+                    preview = format_chat_for_telegram(preview)
                     if preview:
                         await self._edit_safe(
                             placeholder,
@@ -226,7 +227,7 @@ class ChatService:
                         )
                     last_edit = now
 
-            final = "".join(chunks)
+            final = format_chat_for_telegram("".join(chunks))
             if not final.strip():
                 if placeholder is not None:
                     await self._edit_safe(placeholder, "模型没有返回内容，请稍后重试。")

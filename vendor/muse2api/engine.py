@@ -2485,10 +2485,54 @@ class MuseEngine:
                 shutil.rmtree(upload["dir"], ignore_errors=True)
 
     _TEXT_WITH_LINKS_JS = r"""
+      function unwrapMuseRedirect(href){
+        try {
+          var u = new URL(href, location.href);
+          var params = u.searchParams;
+          var keys = ['u', 'url', 'target', 'redirect', 'redirect_url', 'dest', 'link'];
+          for (var i = 0; i < keys.length; i++) {
+            var v = params.get(keys[i]);
+            if (v && /^https?:\/\//i.test(v)) {
+              /* Some wrappers double-encode the target URL. */
+              if (v.indexOf('%2F') !== -1 || v.indexOf('%3A') !== -1) {
+                try { var dec = decodeURIComponent(v); if (/^https?:\/\//i.test(dec)) v = dec; } catch(e) {}
+              }
+              return v;
+            }
+          }
+        } catch(e) {}
+        return href;
+      }
       function extractBubbleText(b){
-        /* Fast path: bubbles without links keep their exact native innerText layout. */
-        if (!b.querySelector('a[href]')) return (b.innerText || '').trim();
+        var hasLinks = !!b.querySelector('a[href]');
+        var hasList = !!b.querySelector('ol,ul');
+        /* Fast path: plain prose bubbles keep their exact native innerText layout. */
+        if (!hasLinks && !hasList) return (b.innerText || '').trim();
         var clone = b.cloneNode(true);
+        /* HTML <ol>/<ul> markers are CSS-generated and missing from innerText.
+           Inject explicit numbers/bullets plus spacing into the clone. */
+        var ols = [].slice.call(clone.querySelectorAll('ol'));
+        for (var o = 0; o < ols.length; o++) {
+          var lis = [].slice.call(ols[o].children).filter(function(el){ return el.tagName === 'LI'; });
+          for (var j = 0; j < lis.length; j++) {
+            var li = lis[j];
+            var raw = (li.textContent || '').trim();
+            var target = (li.firstElementChild && li.firstElementChild.tagName === 'P') ? li.firstElementChild : li;
+            if (!/^\d+\s*[.、)]/.test(raw)) target.insertBefore(document.createTextNode((j + 1) + '. '), target.firstChild);
+            li.appendChild(document.createElement('br'));
+          }
+        }
+        var uls = [].slice.call(clone.querySelectorAll('ul'));
+        for (var u = 0; u < uls.length; u++) {
+          var ulis = [].slice.call(uls[u].children).filter(function(el){ return el.tagName === 'LI'; });
+          for (var m = 0; m < ulis.length; m++) {
+            var uli = ulis[m];
+            var uraw = (uli.textContent || '').trim();
+            var utarget = (uli.firstElementChild && uli.firstElementChild.tagName === 'P') ? uli.firstElementChild : uli;
+            if (!/^[•·\-*]/.test(uraw)) utarget.insertBefore(document.createTextNode('• '), utarget.firstChild);
+            uli.appendChild(document.createElement('br'));
+          }
+        }
         var links = [].slice.call(clone.querySelectorAll('a[href]'));
         for (var k = 0; k < links.length; k++) {
           var a = links[k];
@@ -2496,6 +2540,7 @@ class MuseEngine:
           var href = '';
           try { href = new URL(rawHref, location.href).href; } catch(e) { href = ''; }
           if (!/^https?:\/\//i.test(href)) continue;
+          href = unwrapMuseRedirect(href);
           var label = (a.textContent || '').replace(/\s+/g, ' ').trim();
           var span = document.createElement('span');
           if (!label || label === href || label.indexOf(href) !== -1) {

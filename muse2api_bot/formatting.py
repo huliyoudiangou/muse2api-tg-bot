@@ -60,6 +60,49 @@ def relative_time(timestamp: float | None, *, now: float | None = None) -> str:
     return f"{delta // 86400} 天前"
 
 
+def _unwrap_redirect_url(url: str) -> str:
+    from urllib.parse import parse_qs, unquote, urlsplit
+
+    raw = url.strip()
+    try:
+        parts = urlsplit(raw)
+        qs = parse_qs(parts.query)
+    except ValueError:
+        return raw
+    for key in ("u", "url", "target", "redirect", "redirect_url", "dest", "link"):
+        vals = qs.get(key) or []
+        for val in vals:
+            candidate = val
+            if candidate.startswith("http%3A") or candidate.startswith("http%3a"):
+                candidate = unquote(candidate)
+            if candidate.startswith(("https://", "http://")):
+                return candidate
+    return raw
+
+
+def format_chat_for_telegram(text: str) -> str:
+    """Clean Muse snapshot spacing and make numbered points breathe in Telegram."""
+    import re
+
+    if not text:
+        return ""
+    # Unwrap Muse redirect links both inside parentheses and as bare URLs.
+    text = re.sub(
+        r"https?://[^\s()\[\]，。；！？（）《》\"']+",
+        lambda m: _unwrap_redirect_url(m.group(0)),
+        text,
+    )
+    lines = [ln.strip() for ln in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    cleaned = "\n".join(lines)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    # Put a blank line before every top-level numbered item (1. / 2. / 1、…).
+    cleaned = re.sub(r"\n(?=\d{1,2}[.、)]\s*\S)", "\n\n", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    # Tidy spacing between Chinese text and parenthesised link targets: `标题 (url)`.
+    cleaned = cleaned.replace("（ ", "（").replace(" ）", "）")
+    return cleaned.strip()
+
+
 def _find_split_point(text: str, limit: int) -> int:
     cut = limit
     for marker in ("\n\n", "\n", "。", "！", "？", ". ", " "):

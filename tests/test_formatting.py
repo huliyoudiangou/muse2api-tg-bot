@@ -73,6 +73,20 @@ def test_job_formatting_escapes_prompt() -> None:
     assert "&lt;script&gt;" in jobs_text
 
 
+def test_format_chat_for_telegram_unwraps_and_spaces_items() -> None:
+    from urllib.parse import quote
+
+    from muse2api_bot.formatting import format_chat_for_telegram
+
+    target = "https://github.com/stablyai/orca"
+    wrapped = f"https://muse.ai/i?u={quote(target, safe='')}&h=abc123"
+    raw = f"前五名是：\n1. stablyai/orca ({wrapped}) — 本周 +19,541\n\n\n2. Ray-lea/Argus ({wrapped}) — 本周 +11,651"
+    out = format_chat_for_telegram(raw)
+    assert f"1. stablyai/orca ({target})" in out
+    assert f"\n\n2. Ray-lea/Argus ({target})" in out
+    assert "\n\n\n" not in out and "muse.ai" not in out
+
+
 def test_split_message_does_not_cut_urls() -> None:
     url = "https://www.reddit.com/r/popular/comments/abcdefgh/some_long_post_title_here/"
     text = ("介绍文字" * 20 + "\n") + ("背景说明 " * 250) + url + "\n后续补充内容"
