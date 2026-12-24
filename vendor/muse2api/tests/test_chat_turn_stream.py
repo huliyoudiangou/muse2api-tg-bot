@@ -96,6 +96,32 @@ assert r["text"] == preface + "\n\n" + final_r, r
 assert "打开预览" not in r["text"] and "Browser" not in r["text"], r["text"]
 print("PASS: 60s slow Browser tool phase survives and tool-card labels are filtered")
 
+# 2c. Exact screenshot case: 'Browser\nWorking' bubble with no stop button and JS busy=False
+preface_night = "我来查一下今晚 Reddit 上的热门话题。"
+body_night = "刚看了 Reddit 的 r/popular Hot 榜。\n\n• r/AskReddit：圣诞节话题讨论\n• r/technology：AI 新模型"
+r = run_timed_turn([
+    (0.0, 0.5, ([], False, False)),
+    (0.5, 2.0, ([preface_night], True, False)),
+    (2.0, 62.0, ([preface_night, "Browser\nWorking"], False, False)),
+    (62.0, 65.0, ([preface_night, "Browser\n已完成 · 查询 Reddit 热门话题\n打开预览"], False, False)),
+    (65.0, 120.0, ([preface_night, "Browser\n已完成 · 查询 Reddit 热门话题\n打开预览", body_night], False, False)),
+], timeout=150)
+assert "error" not in r, r
+assert r["text"] == preface_night + "\n\n" + body_night, r
+assert "Working" not in r["text"] and "Browser" not in r["text"], r["text"]
+assert r["elapsed"] > 65.0, r
+print("PASS: 'Browser\\nWorking' bubble never emitted and never ends turn during 60s tool run")
+
+# Tool card appears BEFORE any prose bubble (60s tool-first turn)
+r = run_timed_turn([
+    (0.0, 2.0, (["Browser\nWorking"], False, False)),
+    (2.0, 55.0, (["Browser\nWorking"], False, False)),
+    (55.0, 60.0, (["Browser\n已完成 · 查询\n打开预览"], True, False)),
+    (60.0, 90.0, ([body_night], False, False)),
+], timeout=120)
+assert "error" not in r and r["text"] == body_night, r
+print("PASS: tool-only start without preface text survives slow tool execution")
+
 # 2b. Only preface forever -> never deliver preface as a fake final answer
 r = run_timed_turn(
     [

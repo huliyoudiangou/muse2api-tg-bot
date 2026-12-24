@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Filter active tool-run cards such as `Browser\nWorking` out of answer prose and
+  treat them as busy turn state, so a Browser card followed by slow searching
+  cannot end the reply early or leak card labels into Telegram.
+- Share `MUSE2API_CHAT_TIMEOUT` (now default 600s) between the bundled Muse2API
+  chat deadline and the bot's HTTP read timeout.
+
 - Fix two multi-stage chat bugs: agent search/tool pauses after an opening
   preface no longer end the turn after 0.6s of silence, and revised/re-rendered
   answer bubbles now emit a snapshot replacement (`"snapshot": true` in the SSE

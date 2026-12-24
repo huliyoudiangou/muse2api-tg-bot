@@ -157,6 +157,7 @@ class Settings:
     muse_api_key: str = field(default="", repr=False)
     muse_api_key_file: Path | None = None
     muse_public_base: str = ""
+    muse_chat_timeout_seconds: int = 600
     muse_chat_model: str = DEFAULT_CHAT_MODEL
     muse_image_model: str = DEFAULT_IMAGE_MODEL
     muse_video_model: str = DEFAULT_VIDEO_MODEL
@@ -348,6 +349,13 @@ class Settings:
             muse_api_key=_first(env, "MUSE_API_KEY", "MUSE_KEY"),
             muse_api_key_file=api_key_file,
             muse_public_base=_normalize_public_base(_first(env, "MUSE_PUBLIC_BASE", "MUSE2API_PUBLIC_BASE")),
+            muse_chat_timeout_seconds=_int(
+                _first(env, "MUSE_CHAT_TIMEOUT_SECONDS", "MUSE2API_CHAT_TIMEOUT", default="600"),
+                "MUSE_CHAT_TIMEOUT_SECONDS",
+                600,
+                minimum=60,
+                maximum=1800,
+            ),
             muse_chat_model=_first(env, "MUSE_CHAT_MODEL", default=DEFAULT_CHAT_MODEL),
             muse_image_model=_first(env, "MUSE_IMAGE_MODEL", default=DEFAULT_IMAGE_MODEL),
             muse_video_model=_first(env, "MUSE_VIDEO_MODEL", default=DEFAULT_VIDEO_MODEL),

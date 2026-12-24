@@ -427,16 +427,19 @@ class MuseClient:
         messages: list[dict[str, Any]],
         *,
         model: str,
-        timeout: float = 300.0,
+        timeout: float = 600.0,
     ) -> AsyncIterator[str]:
         headers = dict(self._headers)
         headers["Accept"] = "text/event-stream"
         headers["Content-Type"] = "application/json"
-        request_timeout = httpx.Timeout(connect=10.0, read=float(timeout), write=60.0, pool=10.0)
+        # Give the server deadline room to emit its own error frame before
+        # the HTTP read timeout fires.
+        request_timeout = httpx.Timeout(connect=10.0, read=float(timeout) + 30.0, write=60.0, pool=10.0)
         payload = {
             "model": model,
             "messages": messages,
             "stream": True,
+            "timeout": int(timeout),
         }
         try:
             async with self._client.stream(

@@ -188,7 +188,7 @@ class ChatService:
             async for delta in self.client.stream_chat(
                 messages,
                 model=self.settings.muse_chat_model,
-                timeout=300.0,
+                timeout=float(self.settings.muse_chat_timeout_seconds),
             ):
                 if isinstance(delta, SnapshotText):
                     chunks = [str(delta)]

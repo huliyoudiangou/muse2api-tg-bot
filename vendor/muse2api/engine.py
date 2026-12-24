@@ -2541,6 +2541,35 @@ class MuseEngine:
                 return i
         return n
 
+    @staticmethod
+    def _is_tool_card_text(text: str) -> bool:
+        """True for a tool-run card label ('Browser\\nWorking', 'Browser\\n已完成…'), not prose."""
+        clean = (text or "").strip()
+        if not clean or len(clean) > 240:
+            return False
+        lines = [ln.strip() for ln in clean.splitlines() if ln.strip()]
+        if not lines:
+            return False
+        header = lines[0].lower()
+        is_tool_header = header in {
+            "browser", "浏览器", "search", "web search", "bash", "shell", "terminal",
+            "python", "code", "computer", "电脑", "工具",
+        } or header.startswith("browser ")
+        if not is_tool_header:
+            return False
+        return bool(re.search(
+            r"Working|工作中|正在|进行中|执行中|查询中|搜索中|Running|In progress|"
+            r"已完成|Done|Completed|Open preview|打开预览|Failed|失败",
+            clean, re.I))
+
+    @classmethod
+    def _is_tool_card_busy(cls, text: str) -> bool:
+        if not cls._is_tool_card_text(text):
+            return False
+        if re.search(r"已完成|Completed|\bDone\b|Failed|失败", text, re.I):
+            return False
+        return bool(re.search(r"Working|工作中|正在|进行中|执行中|查询中|搜索中|Running|In progress", text, re.I))
+
     @classmethod
     def _collapse_chat_bubbles(cls, texts: list[str]) -> list[str]:
         """Merge turn bubbles, replacing revised drafts instead of repeating them.
@@ -2554,10 +2583,9 @@ class MuseEngine:
             t = (raw or "").strip()
             if not t:
                 continue
-            # Tool-run cards embedded inside a bubble container carry UI labels
-            # ("Browser / 已完成… / 打开预览"), not answer prose.
-            if len(t) < 160 and re.search(r"(?:^|\n)(?:Browser|浏览器)(?:\s*\n|$)", t) and re.search(
-                    r"打开预览|Open preview|已完成 ·", t, re.I):
+            # Tool-run cards carry UI status labels ("Browser / Working",
+            # "Browser / 已完成… / 打开预览"), never answer prose.
+            if cls._is_tool_card_text(t):
                 continue
             if collapsed and t == collapsed[-1]:
                 continue
@@ -2601,7 +2629,7 @@ class MuseEngine:
 
         t_sent = time.time()
         deadline = t_sent + timeout
-        first_token_deadline = min(deadline, t_sent + 45.0)
+        first_token_deadline = min(deadline, t_sent + 120.0)
         emitted = ""
         last_snapshot = ""
         last_activity = t_sent
@@ -2632,6 +2660,10 @@ class MuseEngine:
                 return
             time.sleep(0.12)
             texts, has_stop, _busy = self._poll_chat_turn()
+            # A tool card can appear before any prose bubble exists; its status
+            # changes count as activity and keep the first-text window alive.
+            if any(self._is_tool_card_text(t) for t in texts):
+                first_token_deadline = min(deadline, time.time() + 60.0)
             seen_stop = seen_stop or has_stop
             current = render_current(texts)
             if not current:
@@ -2661,8 +2693,12 @@ class MuseEngine:
             time.sleep(0.12)
             texts, has_stop, busy = self._poll_chat_turn()
             seen_stop = seen_stop or has_stop
+            # Tool cards (e.g. "Browser\nWorking") keep the turn busy even if the
+            # JS spinner selector missed them and their text is filtered out.
+            tool_states = [t for t in texts if self._is_tool_card_text(t)]
+            busy = busy or any(self._is_tool_card_busy(t) for t in tool_states)
             current = render_current(texts)
-            signature = (current, has_stop, busy)
+            signature = (current, has_stop, busy, tuple(tool_states))
             now = time.time()
             if signature != last_signature:
                 last_signature = signature

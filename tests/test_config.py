@@ -172,6 +172,16 @@ def test_concurrency_defaults() -> None:
         Settings.from_env(minimal_env(CHAT_QUEUE_TIMEOUT_SECONDS="-1"))
 
 
+def test_chat_timeout_settings() -> None:
+    assert Settings.from_env(minimal_env()).muse_chat_timeout_seconds == 600
+    shared = Settings.from_env(minimal_env(MUSE2API_CHAT_TIMEOUT="900"))
+    assert shared.muse_chat_timeout_seconds == 900
+    override = Settings.from_env(minimal_env(MUSE2API_CHAT_TIMEOUT="900", MUSE_CHAT_TIMEOUT_SECONDS="450"))
+    assert override.muse_chat_timeout_seconds == 450
+    with pytest.raises(ConfigError):
+        Settings.from_env(minimal_env(MUSE2API_CHAT_TIMEOUT="10"))
+
+
 def test_log_level_validation() -> None:
     with pytest.raises(ConfigError):
         Settings.from_env(minimal_env(LOG_LEVEL="VERBOSE"))

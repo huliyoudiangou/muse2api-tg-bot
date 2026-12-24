@@ -388,7 +388,7 @@ TELEGRAM_LOCAL_MODE=true
 | `MUSE2API_CONCURRENCY` | `2` | 上游最大并发任务数 |
 | `MUSE2API_IMAGE_TIMEOUT` | `240` | 上游生图超时（秒） |
 | `MUSE2API_VIDEO_TIMEOUT` | `600` | 上游视频超时（秒） |
-| `MUSE2API_CHAT_TIMEOUT` | `300` | 上游对话超时（秒） |
+| `MUSE2API_CHAT_TIMEOUT` | `600` | 对话生成超时（秒），同时作用于内置 Muse2API 与 Bot 的 HTTP 等待 |
 | `MUSE2API_DELIVERY_RETRIES` | `1` | 提示词未确认送达时的额外换号重试次数，优先换不同代理出口 |
 | `GITHUB_PROXY_PREFIX` | 空 | 仅用于管理台版本检查的 GitHub 加速前缀；Compose 已禁用容器内一键升级，配置 `GITHUB_TOKEN` 时默认禁用前缀 |
 | `GITHUB_UPDATE_PROXY` | 空 | 仅用于管理台版本检查的 HTTP/HTTPS/SOCKS5 代理 |
