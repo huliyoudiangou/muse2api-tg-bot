@@ -28,6 +28,7 @@ async def test_delayed_video_reaches_telegram_once(tmp_path: Path, monkeypatch: 
     monkeypatch.setenv("MUSE2API_KEY", "offline-only")
     monkeypatch.setenv("MUSE2API_VIDEO_TIMEOUT", "600")
     api = importlib.import_module("app")
+    monkeypatch.setattr(api.CFG, "api_key", "offline-only")
     engine = api.engine
     now = 0.0
     release = threading.Event()

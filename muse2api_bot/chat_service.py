@@ -16,7 +16,7 @@ from .concurrency import TaskLimiter
 from .config import Settings
 from .db import Database
 from .formatting import split_message, truncate
-from .muse_client import MuseAPIError, MuseClient
+from .muse_client import MuseAPIError, MuseClient, SnapshotText
 
 logger = logging.getLogger(__name__)
 
@@ -190,7 +190,10 @@ class ChatService:
                 model=self.settings.muse_chat_model,
                 timeout=300.0,
             ):
-                chunks.append(delta)
+                if isinstance(delta, SnapshotText):
+                    chunks = [str(delta)]
+                else:
+                    chunks.append(delta)
                 now = time.monotonic()
                 if placeholder is not None and (now - last_edit >= STREAM_EDIT_INTERVAL or last_edit == 0.0):
                     preview = "".join(chunks)

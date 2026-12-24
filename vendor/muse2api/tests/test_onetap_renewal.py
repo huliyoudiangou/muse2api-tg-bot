@@ -207,12 +207,13 @@ def test_issue84_two_stage_renavigate_and_issue85_multistage_stream():
     # Issue #85: >5s (e.g. 120 ticks) pause with has_stop=True must NOT cut off stream before second phase text
     eng2 = app.MuseEngine(SimpleNamespace(profile_dir=os.environ["MUSE2API_HOME"], login_wait=1, chat_timeout=30))
     polls = (
-        [(0, "", False)]
-        + [(1, "我先查一下记录…", True)] * 120
-        + [(1, "我先查一下记录…\n排查完毕：一切正常。", False)] * 12
+        [([], False, False)]
+        + [(["我先查一下记录…"], True, False)] * 120
+        + [(["我先查一下记录…", "排查完毕：一切正常。"], False, False)] * 12
+        + [(["我先查一下记录…", "排查完毕：一切正常。"], False, False)] * 40
     )
     poll_iter = iter(polls)
-    with patch.object(eng2, "_poll_chat", side_effect=lambda: next(poll_iter, (1, "我先查一下记录…\n排查完毕：一切正常。", False))),          patch.object(eng2, "_send"),          patch("time.sleep", return_value=None):
+    with patch.object(eng2, "_poll_chat_turn", side_effect=lambda: next(poll_iter, (["我先查一下记录…", "排查完毕：一切正常。"], False, False))),          patch.object(eng2, "_send"),          patch("time.sleep", return_value=None):
         joined = "".join(eng2._chat_stream_turn("帮我排查", 30, None))
     assert "排查完毕：一切正常。" in joined, joined
 

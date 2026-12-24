@@ -428,6 +428,14 @@ def _is_video_platform_notice(text: str) -> bool:
     return bool(_VIDEO_PLATFORM_NOTICE_RE.search(text or ""))
 
 
+class ChatSnapshotText(str):
+    """Full replacement text when revised page bubbles supersede earlier text.
+
+    Subclasses ``str`` so existing join/cleanup paths stay compatible; callers
+    that support snapshots replace their buffer instead of appending.
+    """
+
+
 class MuseEngine:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -1154,7 +1162,8 @@ class MuseEngine:
 
     def reset_thread(self, for_chat: bool = False):
         """关闭残留弹窗并确保处于干净会话且 WebSocket 已就绪。
-        对于纯文本对话（for_chat=True），若当前热页面无附件、无卡死且气泡数较少，直接复用现有热连接以实现 2s 级秒回。"""
+        对话请求（for_chat=True）同样开启新线程：调用方已在 prompt 中携带完整历史，
+        复用旧网页线程会让模型同时看到旧线程内容和重复历史，且残留旧气泡会干扰流式读取。"""
         if not self.page:
             return
         try:
@@ -1182,7 +1191,7 @@ class MuseEngine:
                 var hasStuck = bodyTxt.indexOf('Still sending') !== -1 || bodyTxt.indexOf('Connecting...') !== -1;
                 if (hasStop || hasStuck || hasAtts) return true;
                 if (forChat) {
-                    return bubbleCount >= 24;
+                    return (window.location.pathname !== '/thread/new') || bubbleCount > 0;
                 }
                 return (window.location.pathname !== '/thread/new') || bubbleCount > 0;
             })(%s)""" % ("true" if for_chat else "false"))
@@ -2475,23 +2484,152 @@ class MuseEngine:
             if upload:
                 shutil.rmtree(upload["dir"], ignore_errors=True)
 
+    _POLL_CHAT_TURN_JS = r"""(function(){
+      var scope = document.querySelector('main,[class*="chat-scroll"],[class*="hatch-chat-scroll"]') || document.body;
+      var all = [].slice.call(scope.querySelectorAll('div[class*="hatch-chat-groupable-bubble"]'));
+      var lastUser = -1;
+      for (var i = 0; i < all.length; i++) {
+        if (/chat-user-bubble/.test(all[i].className || '')) lastUser = i;
+      }
+      var texts = [];
+      for (var j = lastUser + 1; j < all.length; j++) {
+        var b = all[j];
+        if (!/hatch-agent-bubble-bg/.test(b.className || '')) continue;
+        if (b.closest('aside,nav')) continue;
+        var t = (b.innerText || '').trim();
+        if (t) texts.push(t);
+      }
+      var stop = !!document.querySelector(
+        '[data-testid="hatch-composer-stop-button"],[data-testid*="stop-button"]');
+      if (!stop) {
+        stop = [].slice.call(document.querySelectorAll('button[aria-label]')).some(function(btn){
+          var a = (btn.getAttribute('aria-label') || '').trim();
+          return /^(stop|停止|停止生成|终止)$/i.test(a) && btn.getClientRects().length > 0;
+        });
+      }
+      /* Only inspect status/spinner UI — never raw user prompt text. */
+      var busy = !!document.querySelector('[aria-busy="true"],.animate-spin,[data-testid*="thinking"]');
+      if (!busy) {
+        var statusEls = scope.querySelectorAll('[role="status"],[data-testid*="search"],[data-testid*="tool-status"]');
+        for (var s = 0; s < statusEls.length; s++) {
+          var st = statusEls[s];
+          if (st.closest('.chat-user-bubble') || /chat-user-bubble/.test(st.className || '')) continue;
+          var txt = st.innerText || '';
+          if (/(?:正在(?:搜索|检索|查询|查找|浏览|阅读|分析|整理|思考)|搜索中|检索中|searching(?:\s+the\s+web)?|looking\s+up|browsing)/i.test(txt)) {
+            busy = true; break;
+          }
+        }
+      }
+      return JSON.stringify({texts: texts, stop: stop, busy: busy});
+    })()"""
+
+    def _poll_chat_turn(self) -> tuple[list[str], bool, bool]:
+        """Return ``(turn bubble texts, has_stop, is_busy_search_or_tool)``."""
+        try:
+            raw = self.page.js(self._POLL_CHAT_TURN_JS)
+            data = json.loads(raw) if raw else {}
+            texts = [str(t).strip() for t in (data.get("texts") or []) if str(t).strip()]
+            return texts, bool(data.get("stop")), bool(data.get("busy"))
+        except Exception:  # noqa: BLE001
+            return [], False, False
+
+    @staticmethod
+    def _common_prefix_len(a: str, b: str) -> int:
+        n = min(len(a), len(b))
+        for i in range(n):
+            if a[i] != b[i]:
+                return i
+        return n
+
+    @classmethod
+    def _collapse_chat_bubbles(cls, texts: list[str]) -> list[str]:
+        """Merge turn bubbles, replacing revised drafts instead of repeating them.
+
+        Muse can replace an in-progress bubble or mount a final bubble that
+        restates the previous draft. Keeping the newer version in the same slot
+        avoids concatenating two copies of the same article.
+        """
+        collapsed: list[str] = []
+        for raw in texts:
+            t = (raw or "").strip()
+            if not t:
+                continue
+            if collapsed and t == collapsed[-1]:
+                continue
+            if collapsed and t.startswith(collapsed[-1]):
+                collapsed[-1] = t
+                continue
+            replaced = False
+            for idx, prev in enumerate(collapsed):
+                if len(prev) >= 20 and t.startswith(prev):
+                    collapsed[idx] = t
+                    replaced = True
+                    break
+                shorter = min(len(t), len(prev))
+                lcp = cls._common_prefix_len(t, prev)
+                if shorter >= 40 and lcp >= max(30, int(shorter * 0.55)):
+                    collapsed[idx] = t if len(t) >= len(prev) else prev
+                    replaced = True
+                    break
+            if not replaced:
+                collapsed.append(t)
+        return collapsed
+
+    @staticmethod
+    def _chat_text_is_preface(text: str) -> bool:
+        clean = (text or "").strip()
+        if not clean or len(clean) > 120 or "\n" in clean:
+            return False
+        m = re.search(
+            r"(?:我来查|我来搜|让我查|让我搜|让我看|我先查|我先看|我看看|我来找|帮你查|帮你搜|我去查|"
+            r"I['’]ll\s+check|I['’]ll\s+look|Let\s+me\s+check|Let\s+me\s+look|Searching\s+for|Looking\s+up)",
+            clean, re.I)
+        if not m or m.start() > 20:
+            return False
+        after = clean[m.end():]
+        return len(after) < 60 and not re.search(r"[：:]\s*\S{8,}", after)
+
     def _chat_stream_turn(self, prompt: str, timeout: int, stop_event):
-        base_agent, base_text, _ = self._poll_chat()
+        base_texts, _, _ = self._poll_chat_turn()
+        base_count = len(base_texts)
         self._send(prompt)
 
         t_sent = time.time()
         deadline = t_sent + timeout
-        first_token_deadline = min(deadline, t_sent + 40.0)
-        sent, last, stable = "", None, 0
+        first_token_deadline = min(deadline, t_sent + 45.0)
+        emitted = ""
+        last_snapshot = ""
+        last_activity = t_sent
+        last_signature = None
+        seen_stop = False
         got_first = False
 
-        # 1. 等待助手生成并开始吐字（高频 60ms 采样，捕获到首批增量文字瞬间 yield 出去）
+        def render_current(raw_texts: list[str]) -> str:
+            texts = raw_texts[base_count:] if base_count and raw_texts[:base_count] == base_texts else raw_texts
+            return "\n\n".join(self._collapse_chat_bubbles(texts))
+
+        def next_delta(current: str):
+            nonlocal emitted
+            if not current:
+                return None
+            if current.startswith(emitted):
+                piece = current[len(emitted):]
+                emitted = current
+                return piece or None
+            # A bubble was replaced/rewritten rather than extended: replace the
+            # whole rendered answer downstream instead of appending it again.
+            emitted = current
+            return ChatSnapshotText(current)
+
+        # 1. 等待助手首段输出
         while time.time() < first_token_deadline:
             if stop_event is not None and stop_event.is_set():
                 return
-            time.sleep(0.06)
-            cnt, cur, has_stop = self._poll_chat()
-            if not cur or (cnt <= base_agent and cur == base_text):
+            time.sleep(0.12)
+            texts, has_stop, _busy = self._poll_chat_turn()
+            seen_stop = seen_stop or has_stop
+            current = render_current(texts)
+            if not current:
                 if time.time() - t_sent > 14.0:
                     try:
                         tail = self.page.js("document.body.innerText.slice(-500)") or ""
@@ -2500,41 +2638,52 @@ class MuseEngine:
                     if "Still sending" in tail or "Connecting..." in tail:
                         raise MuseDeliveryError("云端 VM 连接超时 (Still sending)")
                 continue
-
-            delta = cur[len(sent):] if cur.startswith(sent) else cur
-            if delta:
-                sent = cur
-                yield delta
-                last = cur
+            piece = next_delta(current)
+            last_snapshot = current
+            last_activity = time.time()
+            if piece:
+                yield piece
                 got_first = True
                 break
 
         if not got_first:
             raise MuseGenerationError("等待助手首字响应超时")
 
-        # 2. 持续捕获增量文本
+        # 2. 持续捕获输出；检索/工具停顿不误判为结束，草稿被替换时用快照替换。
         while time.time() < deadline:
             if stop_event is not None and stop_event.is_set():
                 return
-            time.sleep(0.06)
-            cnt, cur, has_stop = self._poll_chat()
-            if not cur:
+            time.sleep(0.12)
+            texts, has_stop, busy = self._poll_chat_turn()
+            seen_stop = seen_stop or has_stop
+            current = render_current(texts)
+            signature = (current, has_stop, busy)
+            now = time.time()
+            if signature != last_signature:
+                last_signature = signature
+                last_activity = now
+            if current and current != last_snapshot:
+                piece = next_delta(current)
+                last_snapshot = current
+                last_activity = now
+                if piece:
+                    yield piece
+
+            if has_stop or busy or not current:
                 continue
 
-            if cur != last:
-                delta = cur[len(sent):] if cur.startswith(sent) else cur
-                if delta:
-                    sent = cur
-                    yield delta
-                last, stable = cur, 0
-            else:
-                stable += 1
-                # Stop 按钮消失说明前端生成结束；放宽至连续 10 次（约 0.6s）消抖，避免多气泡切换瞬间误断流 (#85)
-                if not has_stop and stable >= 10:
-                    return
-                # Stop 按钮仍在时助手可能处于后台检索/多阶段思考，允许等待至 stable >= 1500（约 90s，总时长仍受 deadline 约束）(#85)
-                if has_stop and stable >= 1500:
-                    return
+            idle = now - last_activity
+            preface_like = self._chat_text_is_preface(current)
+            # A bare opening sentence ("我来查一下…") must survive tool/search gaps;
+            # only give up on it after a long idle period with no activity at all.
+            if preface_like and len(current) < 260:
+                if idle >= 45.0:
+                    raise MuseGenerationError("助手只返回了查询说明，未在空闲等待期内产出后续回答")
+                continue
+
+            idle_limit = 2.5 if seen_stop else 8.0
+            if idle >= idle_limit:
+                return
 
         raise MuseGenerationError("等待助手回复超时")
 
@@ -2543,7 +2692,7 @@ class MuseEngine:
         """发一条消息，返回完整回复文本（非流式）。"""
         out = ""
         for chunk in self.chat_stream(cookies, prompt, expires, timeout, account_id=account_id):
-            out += chunk
+            out = str(chunk) if isinstance(chunk, ChatSnapshotText) else out + chunk
         return out
 
     def extract_bytes(self, src: str, expect: str = "image", retries: int = 4):

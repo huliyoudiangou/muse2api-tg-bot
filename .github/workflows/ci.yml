@@ -43,7 +43,9 @@ jobs:
             vendor/muse2api/tests/test_video_in_progress_and_failover.py \
             vendor/muse2api/tests/test_delivery_and_claim_retry.py \
             vendor/muse2api/tests/test_image_inline_budget.py \
-            vendor/muse2api/tests/test_muse_video_delivery.py; do
+            vendor/muse2api/tests/test_muse_video_delivery.py \
+            vendor/muse2api/tests/test_chat_turn_stream.py \
+            vendor/muse2api/tests/test_onetap_renewal.py; do
             python "$test"
           done
 

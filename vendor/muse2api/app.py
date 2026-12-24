@@ -54,7 +54,7 @@ from pydantic import model_validator, BaseModel, Field, SecretStr, field_validat
 from config import API_KEY_FROM_ENV, CFG
 from engine import (ESSENTIAL_COOKIES, MAX_REFERENCE_IMAGE_BYTES,
                     MAX_REFERENCE_IMAGES, MAX_REFERENCE_TOTAL_BYTES,
-                    REFERENCE_MIME_EXT, MuseAttachmentRejectedError, MuseAuthError,
+                    REFERENCE_MIME_EXT, ChatSnapshotText, MuseAttachmentRejectedError, MuseAuthError,
                     MuseEngine, MuseGenerationError,
                     MuseModelRefusalError, RefImageSafetyError, reference_kind)
 from engine import MuseDeliveryError, MuseProxyError, MuseQuotaExhaustedError, MuseServiceBusyError, MuseSessionUnavailable
@@ -2051,6 +2051,26 @@ def _sse(obj: dict) -> str:
     return "data: " + json.dumps(obj, ensure_ascii=False) + "\n\n"
 
 
+def _join_chat_pieces(pieces) -> str:
+    out = ""
+    for piece in pieces:
+        out = str(piece) if isinstance(piece, ChatSnapshotText) else out + piece
+    return out
+
+
+def _append_stream_piece(buf: str, piece: str) -> tuple[str, str]:
+    """Best-effort append for APIs without snapshot events (Responses/Anthropic)."""
+    if isinstance(piece, ChatSnapshotText):
+        new = str(piece)
+        lcp = 0
+        for a, b in zip(buf, new):
+            if a != b:
+                break
+            lcp += 1
+        return new, new[lcp:]
+    return buf + piece, piece
+
+
 def _chat_chunk(cid: str, created: int, model: str, delta: dict,
                 finish: str | None = None) -> dict:
     return {"id": cid, "object": "chat.completion.chunk", "created": created,
@@ -2185,12 +2205,27 @@ async def chat_completions(req: ChatRequest, response: Response = None, _=Depend
                     reference_images=images))
                 if not tool_note:
                     for chunk in stream_gen:
+                        if isinstance(chunk, ChatSnapshotText):
+                            raw_out[:] = [str(chunk)]
+                            yield _sse({"id": cid, "object": "chat.completion.chunk",
+                                        "created": created, "model": model, "snapshot": True,
+                                        "choices": [{"index": 0, "delta": {"content": str(chunk)},
+                                                     "finish_reason": None}]})
+                            continue
                         for piece in _pace_text(chunk):
                             yield _sse(_chat_chunk(cid, created, model, {"content": piece}))
                     yield _sse(_chat_chunk(cid, created, model, {}, finish="stop"))
                 else:
                     buf, mode = "", None
                     for chunk in stream_gen:
+                        if isinstance(chunk, ChatSnapshotText):
+                            buf, mode = str(chunk), "text"
+                            raw_out[:] = [str(chunk)]
+                            yield _sse({"id": cid, "object": "chat.completion.chunk",
+                                        "created": created, "model": model, "snapshot": True,
+                                        "choices": [{"index": 0, "delta": {"content": str(chunk)},
+                                                     "finish_reason": None}]})
+                            continue
                         if mode == "text":
                             for piece in _pace_text(chunk):
                                 yield _sse(_chat_chunk(cid, created, model, {"content": piece}))
@@ -2245,7 +2280,7 @@ async def chat_completions(req: ChatRequest, response: Response = None, _=Depend
                                  headers=_usage_headers(_SSE_HEADERS))
 
     def run() -> str:
-        return "".join(safe_chat_stream(
+        return _join_chat_pieces(safe_chat_stream(
             cookies, prompt, expires, timeout, account_id=acc_id,
             reference_images=images))
 
@@ -2372,10 +2407,12 @@ async def responses_api(req: ResponsesRequest, response: Response = None, _=Depe
                 for chunk in safe_chat_stream(
                         cookies, prompt, expires, timeout, account_id=acc_id,
                         reference_images=images):
-                    full += chunk
+                    full, piece = _append_stream_piece(full, chunk)
+                    if not piece:
+                        continue
                     yield _sse_event("response.output_text.delta", {
                         "type": "response.output_text.delta", "item_id": mid,
-                        "output_index": 0, "content_index": 0, "delta": chunk})
+                        "output_index": 0, "content_index": 0, "delta": piece})
                 yield _sse_event("response.output_text.done", {
                     "type": "response.output_text.done", "item_id": mid,
                     "output_index": 0, "content_index": 0, "text": full})
@@ -2397,7 +2434,7 @@ async def responses_api(req: ResponsesRequest, response: Response = None, _=Depe
                                  headers=_usage_headers(_SSE_HEADERS))
 
     def run() -> str:
-        return "".join(safe_chat_stream(
+        return _join_chat_pieces(safe_chat_stream(
             cookies, prompt, expires, timeout, account_id=acc_id,
             reference_images=images))
 
@@ -2516,17 +2553,17 @@ async def anthropic_messages(req: AnthropicMessagesRequest, response: Response =
                     "index": 0,
                     "content_block": {"type": "text", "text": ""},
                 })
-                raw_out: list[str] = []
+                raw_out = ""
                 for chunk in safe_chat_stream(cookies, prompt, expires, timeout, account_id=acc_id):
-                    raw_out.append(chunk)
-                    for piece in _pace_text(chunk):
+                    raw_out, append_text = _append_stream_piece(raw_out, chunk)
+                    for piece in _pace_text(append_text):
                         yield _sse_event("content_block_delta", {
                             "type": "content_block_delta",
                             "index": 0,
                             "delta": {"type": "text_delta", "text": piece},
                         })
                 yield _sse_event("content_block_stop", {"type": "content_block_stop", "index": 0})
-                final_usage = _chat_usage(prompt, "".join(raw_out))
+                final_usage = _chat_usage(prompt, raw_out)
                 yield _sse_event("message_delta", {
                     "type": "message_delta",
                     "delta": {"stop_reason": "end_turn", "stop_sequence": None},
@@ -2548,7 +2585,7 @@ async def anthropic_messages(req: AnthropicMessagesRequest, response: Response =
         )
 
     def run() -> str:
-        return "".join(safe_chat_stream(cookies, prompt, expires, timeout, account_id=acc_id))
+        return _join_chat_pieces(safe_chat_stream(cookies, prompt, expires, timeout, account_id=acc_id))
 
     try:
         text = await asyncio.to_thread(run)

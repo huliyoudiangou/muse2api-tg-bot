@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Fix two multi-stage chat bugs: agent search/tool pauses after an opening
+  preface no longer end the turn after 0.6s of silence, and revised/re-rendered
+  answer bubbles now emit a snapshot replacement (`"snapshot": true` in the SSE
+  chunk) so Telegram delivers and stores the answer once instead of twice.
+- Chat turns start on a fresh Muse thread so page-side history is not combined
+  with the full history already included in the prompt.
+- A lone opening preface never counts as a finished answer: if no substantive
+  reply follows during an extended idle wait, the bot reports an incomplete
+  response instead of pretending the preface is the result.
+
 - Updated bundled Muse2API from v1.6.18 to **v1.6.19**, including 8 MiB inline
   reference-image pre-compression, fast composer rejection detection, weekly
   video quota failover, proxy-diverse delivery retries, completion-claim grace

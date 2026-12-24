@@ -75,6 +75,10 @@ class MediaDownloadError(RuntimeError):
     pass
 
 
+class SnapshotText(str):
+    """Full replacement text for a streamed answer (not an append-only delta)."""
+
+
 @dataclass(frozen=True, slots=True)
 class DownloadResult:
     size: int
@@ -491,7 +495,7 @@ class MuseClient:
                     else:
                         text = str(content or "")
                     if text:
-                        yield text
+                        yield SnapshotText(text) if event.get("snapshot") else text
         except httpx.TransportError as exc:
             raise MuseAPIError(
                 "Muse2API 流式对话连接中断",
