@@ -122,16 +122,35 @@ r = run_timed_turn([
 assert "error" not in r and r["text"] == body_night, r
 print("PASS: tool-only start without preface text survives slow tool execution")
 
+# 2d. Exact 22:27 screenshot: 'Browser\nSwitching...\nOpen browser' intermediate step
+preface_227 = "我来查一下今晚 Reddit 的热门话题。"
+body_228 = "今晚 22:28 刚查的 r/popular Hot，平安夜榜单以新闻争议和轻松帖混杂为主：\n\n• r/TikTokCringe：Walmart 员工误指顾客偷窃 — 约 1.2 万赞\n• r/Fauxmoi：前特朗普幕僚考虑竞选总统"
+r = run_timed_turn([
+    (0.0, 0.5, ([], False, False)),
+    (0.5, 2.0, ([preface_227], True, False)),
+    (2.0, 48.0, ([preface_227, "Browser\nWorking"], False, False)),
+    (48.0, 80.0, ([preface_227, "Browser\nSwitching r/popular sorting to Hot\nOpen browser"], False, False)),
+    (80.0, 82.0, ([preface_227, "Browser\n已完成 · 查询 Reddit 热门话题\n打开预览"], False, False)),
+    # Gap after tool marked complete before final prose starts
+    (82.0, 90.0, ([preface_227, "Browser\n已完成 · 查询 Reddit 热门话题\n打开预览"], False, False)),
+    (90.0, 120.0, ([preface_227, "Browser\n已完成 · 查询 Reddit 热门话题\n打开预览", body_228], False, False)),
+], timeout=180)
+assert "error" not in r, r
+assert r["text"] == preface_227 + "\n\n" + body_228, r
+assert "Switching" not in r["text"] and "Open browser" not in r["text"], r["text"]
+assert r["elapsed"] > 90.0, r
+print("PASS: exact Switching/Open browser intermediate card waits for final Reddit answer")
+
 # 2b. Only preface forever -> never deliver preface as a fake final answer
 r = run_timed_turn(
     [
         (0.0, 0.5, ([], False, False)),
-        (0.5, 200.0, ([preface], False, False)),
+        (0.5, 240.0, ([preface], False, False)),
     ],
-    timeout=120,
+    timeout=180,
 )
 assert "error" in r and "查询说明" in r["error"], r
-assert r["elapsed"] >= 90.0, r
+assert r["elapsed"] >= 150.0, r
 print("PASS: a lone preface never masquerades as a finished answer")
 
 # 3. News bubble draft replaced/re-rendered -> no duplicated article

@@ -2541,34 +2541,40 @@ class MuseEngine:
                 return i
         return n
 
-    @staticmethod
-    def _is_tool_card_text(text: str) -> bool:
-        """True for a tool-run card label ('Browser\\nWorking', 'Browser\\n已完成…'), not prose."""
+    _TOOL_CARD_HEADER_RE = re.compile(
+        r"^(?:browser(?:\s+tool)?|浏览器|search|web\s+search|bash|shell|terminal|python|"
+        r"computer|电脑|工具)$",
+        re.I,
+    )
+    _TOOL_CARD_BUTTON_RE = re.compile(
+        r"Open\s+(?:browser|preview|page|tab|website)|打开预览|在浏览器打开|查看网页|打开浏览器",
+        re.I,
+    )
+
+    @classmethod
+    def _is_tool_card_text(cls, text: str) -> bool:
+        """True for tool-run card UI text, regardless of its current action label.
+
+        Handles 'Browser\\nWorking', 'Browser\\nSwitching...\\nOpen browser' and
+        completed variants without chasing every transient step verb.
+        """
         clean = (text or "").strip()
-        if not clean or len(clean) > 240:
+        if not clean or len(clean) > 320:
             return False
         lines = [ln.strip() for ln in clean.splitlines() if ln.strip()]
         if not lines:
             return False
-        header = lines[0].lower()
-        is_tool_header = header in {
-            "browser", "浏览器", "search", "web search", "bash", "shell", "terminal",
-            "python", "code", "computer", "电脑", "工具",
-        } or header.startswith("browser ")
-        if not is_tool_header:
-            return False
-        return bool(re.search(
-            r"Working|工作中|正在|进行中|执行中|查询中|搜索中|Running|In progress|"
-            r"已完成|Done|Completed|Open preview|打开预览|Failed|失败",
-            clean, re.I))
+        if cls._TOOL_CARD_HEADER_RE.match(lines[0]):
+            return True
+        # A card with an Open-browser / Open-preview action button is tool UI.
+        return len(lines) <= 8 and bool(cls._TOOL_CARD_BUTTON_RE.search(clean))
 
     @classmethod
     def _is_tool_card_busy(cls, text: str) -> bool:
         if not cls._is_tool_card_text(text):
             return False
-        if re.search(r"已完成|Completed|\bDone\b|Failed|失败", text, re.I):
-            return False
-        return bool(re.search(r"Working|工作中|正在|进行中|执行中|查询中|搜索中|Running|In progress", text, re.I))
+        # Any non-terminal card state (Working, Switching…, Visiting…) is still work.
+        return not bool(re.search(r"已完成|Completed|\bDone\b|Failed|失败", text, re.I))
 
     @classmethod
     def _collapse_chat_bubbles(cls, texts: list[str]) -> list[str]:
@@ -2613,6 +2619,9 @@ class MuseEngine:
         clean = (text or "").strip()
         if not clean or len(clean) > 120 or "\n" in clean:
             return False
+        if re.fullmatch(r"(?:请)?稍等[一片刻下下]?[，,。.!！~～]*|请稍候[。.!！]*|马上(?:来|到)[。.!！]*|"
+                        r"(?:One\s+moment|Just\s+a\s+moment|Hold\s+on)[.!…\s]*", clean, re.I):
+            return True
         m = re.search(
             r"(?:我来查|我来搜|让我查|让我搜|让我看|我先查|我先看|我看看|我来找|帮你查|帮你搜|我去查|"
             r"I['’]ll\s+check|I['’]ll\s+look|Let\s+me\s+check|Let\s+me\s+look|Searching\s+for|Looking\s+up)",
@@ -2635,6 +2644,7 @@ class MuseEngine:
         last_activity = t_sent
         last_signature = None
         seen_stop = False
+        saw_tool_card = False
         got_first = False
 
         def render_current(raw_texts: list[str]) -> str:
@@ -2663,6 +2673,7 @@ class MuseEngine:
             # A tool card can appear before any prose bubble exists; its status
             # changes count as activity and keep the first-text window alive.
             if any(self._is_tool_card_text(t) for t in texts):
+                saw_tool_card = True
                 first_token_deadline = min(deadline, time.time() + 60.0)
             seen_stop = seen_stop or has_stop
             current = render_current(texts)
@@ -2696,6 +2707,8 @@ class MuseEngine:
             # Tool cards (e.g. "Browser\nWorking") keep the turn busy even if the
             # JS spinner selector missed them and their text is filtered out.
             tool_states = [t for t in texts if self._is_tool_card_text(t)]
+            if tool_states:
+                saw_tool_card = True
             busy = busy or any(self._is_tool_card_busy(t) for t in tool_states)
             current = render_current(texts)
             signature = (current, has_stop, busy, tuple(tool_states))
@@ -2714,15 +2727,20 @@ class MuseEngine:
                 continue
 
             idle = now - last_activity
-            preface_like = self._chat_text_is_preface(current)
-            # A bare opening sentence ("我来查一下…") must survive tool/search gaps;
-            # only give up on it after a long idle period with no activity at all.
-            if preface_like and len(current) < 260:
-                if idle >= 90.0:
+            collapsed_prose = self._collapse_chat_bubbles(
+                texts[base_count:] if base_count and texts[:base_count] == base_texts else texts
+            )
+            # A turn with only an opening preface (after tools finished) is not a
+            # complete answer. Never return it early; give tool gaps plenty of room.
+            has_body = any(not self._chat_text_is_preface(b) for b in collapsed_prose)
+            if not has_body:
+                if idle >= 150.0:
                     raise MuseGenerationError("助手只返回了查询说明，未在空闲等待期内产出后续回答")
                 continue
 
-            idle_limit = 2.5 if seen_stop else 8.0
+            # Once tools were involved (or the stop lifecycle was never observed),
+            # never treat a brief 2-3s pause between sections as completion.
+            idle_limit = 8.0 if (saw_tool_card or not seen_stop) else 3.0
             if idle >= idle_limit:
                 return
 

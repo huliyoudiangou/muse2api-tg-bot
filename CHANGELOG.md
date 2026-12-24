@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Generalize tool-card detection beyond fixed labels: any Browser/Search/Shell
+  card with step labels such as `Switching… / Open browser` is filtered out of
+  prose and tracked as active turn state. Once a tool card is involved, a turn
+  never ends while only a preface is visible and uses a longer idle grace period.
+
 - Filter active tool-run cards such as `Browser\nWorking` out of answer prose and
   treat them as busy turn state, so a Browser card followed by slow searching
   cannot end the reply early or leak card labels into Telegram.
