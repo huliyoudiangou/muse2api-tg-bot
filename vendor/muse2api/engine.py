@@ -2665,20 +2665,39 @@ class MuseEngine:
 
     @staticmethod
     def _chat_text_is_preface(text: str) -> bool:
+        """True for short 'I am looking / will send it to you' notices, not answers."""
         clean = (text or "").strip()
-        if not clean or len(clean) > 120 or "\n" in clean:
+        if not clean or len(clean) > 200:
             return False
-        if re.fullmatch(r"(?:请)?稍等[一片刻下下]?[，,。.!！~～]*|请稍候[。.!！]*|马上(?:来|到)[。.!！]*|"
-                        r"(?:One\s+moment|Just\s+a\s+moment|Hold\s+on)[.!…\s]*", clean, re.I):
+        lines = [ln for ln in clean.splitlines() if ln.strip()]
+        if len(lines) > 2:
+            return False
+        if re.fullmatch(
+            r"(?:请)?稍等[一片刻下下]?[，,。.!！~～]*|请稍候[。.!！]*|马上(?:来|到)[。.!！]*|"
+            r"(?:One\s+moment|Just\s+a\s+moment|Hold\s+on)[.!…\s]*",
+            clean,
+            re.I,
+        ):
+            return True
+        if re.search(
+            r"(?:查到|查好|核对完|核对好|确认好|整理好|整理完|完成|做好|拿到|搜集完)[^。\n]{0,16}"
+            r"(?:发你|发给你|告诉你|回复你|同步给你)|"
+            r"(?:稍后|等下|一会儿)[^。\n]{0,12}(?:发你|发给你|给你|回复你)",
+            clean,
+        ):
             return True
         m = re.search(
             r"(?:我来查|我来搜|让我查|让我搜|让我看|我先查|我先看|我看看|我来找|帮你查|帮你搜|我去查|"
-            r"I['’]ll\s+check|I['’]ll\s+look|Let\s+me\s+check|Let\s+me\s+look|Searching\s+for|Looking\s+up)",
-            clean, re.I)
+            r"正在(?:为你)?(?:查|搜|检索|查询|核对|浏览|整理|确认|看)|"
+            r"I['’]ll\s+(?:check|look|search|get\s+back)|Let\s+me\s+(?:check|look|search)|"
+            r"Searching\s+for|Looking\s+up)",
+            clean,
+            re.I,
+        )
         if not m or m.start() > 20:
             return False
-        after = clean[m.end():]
-        return len(after) < 60 and not re.search(r"[：:]\s*\S{8,}", after)
+        after = clean[m.end() :]
+        return len(after) < 120 and not re.search(r"[：:]\s*\d", after)
 
     def _chat_stream_turn(self, prompt: str, timeout: int, stop_event):
         base_texts, _, _ = self._poll_chat_turn()
@@ -2787,9 +2806,15 @@ class MuseEngine:
                     raise MuseGenerationError("助手只返回了查询说明，未在空闲等待期内产出后续回答")
                 continue
 
-            # Once tools were involved (or the stop lifecycle was never observed),
-            # never treat a brief 2-3s pause between sections as completion.
-            idle_limit = 8.0 if (saw_tool_card or not seen_stop) else 3.0
+            # After a tool finishes, Muse's model often thinks silently for 10-40s
+            # before emitting the answer bubble. Only a long quiet period without
+            # text, tool-state or stop-button changes proves completion.
+            if saw_tool_card:
+                idle_limit = 30.0
+            elif not seen_stop:
+                idle_limit = 15.0
+            else:
+                idle_limit = 3.0
             if idle >= idle_limit:
                 return
 

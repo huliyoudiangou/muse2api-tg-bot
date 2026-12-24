@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Wait through Muse's post-tool thinking gap: after a Browser/tool card reports
+  completion, the model often stays silent for 10-40s before emitting the answer
+  bubble. Idle completion limit after tool use is now 30s (was 8s), and
+  '我正在查… / 查到就发你' style progress notices are recognised as prefaces.
+
 - Fix link extraction mutating non-link bubble layout (`BrowserWorking` without
   spaces bypassed tool-card filters). Bubbles without `<a href>` now use native
   `innerText` unchanged, and tool-card matching strips whitespace before

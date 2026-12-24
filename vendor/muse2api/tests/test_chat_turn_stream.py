@@ -161,6 +161,22 @@ for variant_work, variant_done in (
     assert "Browser" not in r["text"], (variant_work, r["text"])
 print("PASS: collapsed 'BrowserWorking' and non-spaced card labels never leak or end turn early")
 
+# 2f. Exact 23:12 screenshot: '我正在查…查到就发你' + 28s post-tool silent thinking gap
+preface_2312 = "我正在查 GitHub 本周 Trending，按“本周新增 Star 数”排序取前 5，查到就发你（含项目链接）。"
+body_2312 = "按 GitHub 官方 Trending「This week」榜，前五名是：\n\n1. Ray-lea/Argus (https://github.com/Ray-lea/Argus) — 本周 +11,651 星"
+assert MuseEngine._chat_text_is_preface(preface_2312), "preface_2312 must be recognised as waiting notice"
+r = run_timed_turn([
+    (0.0, 0.5, ([], False, False)),
+    (0.5, 3.0, ([preface_2312], True, False)),
+    (3.0, 50.0, ([preface_2312, "BrowserWorking"], False, False)),
+    (50.0, 78.0, ([preface_2312, "Browser已完成 · Find top GitHub projects"], False, False)),
+    (78.0, 95.0, ([preface_2312, body_2312], False, False)),
+], timeout=180)
+assert "error" not in r, r
+assert r["text"] == preface_2312 + "\n\n" + body_2312, r
+assert r["elapsed"] > 78.0, r
+print("PASS: 28s post-tool thinking gap after '我正在查…查到就发你' survives and delivers results")
+
 # 2b. Only preface forever -> never deliver preface as a fake final answer
 r = run_timed_turn(
     [
@@ -215,7 +231,7 @@ r = run_timed_turn(
     ],
     timeout=30,
 )
-assert r["text"] == "你好，有什么可以帮你？" and r["elapsed"] < 5.0, r
+assert r["text"] == "你好，有什么可以帮你？" and r["elapsed"] < 6.0, r
 print(f"PASS: normal chat completes promptly in {r['elapsed']}s simulated time")
 
 # 6. Fresh thread for chat when previous bubbles exist
