@@ -2554,6 +2554,11 @@ class MuseEngine:
             t = (raw or "").strip()
             if not t:
                 continue
+            # Tool-run cards embedded inside a bubble container carry UI labels
+            # ("Browser / 已完成… / 打开预览"), not answer prose.
+            if len(t) < 160 and re.search(r"(?:^|\n)(?:Browser|浏览器)(?:\s*\n|$)", t) and re.search(
+                    r"打开预览|Open preview|已完成 ·", t, re.I):
+                continue
             if collapsed and t == collapsed[-1]:
                 continue
             if collapsed and t.startswith(collapsed[-1]):
@@ -2677,7 +2682,7 @@ class MuseEngine:
             # A bare opening sentence ("我来查一下…") must survive tool/search gaps;
             # only give up on it after a long idle period with no activity at all.
             if preface_like and len(current) < 260:
-                if idle >= 45.0:
+                if idle >= 90.0:
                     raise MuseGenerationError("助手只返回了查询说明，未在空闲等待期内产出后续回答")
                 continue
 

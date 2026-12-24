@@ -1,4 +1,5 @@
 """Offline replay for multi-bubble, search-pause and draft-rewrite chat turns."""
+
 import sys
 import time as real_time
 from pathlib import Path
@@ -25,6 +26,7 @@ def run_timed_turn(states, timeout=300):
     clock = FakeClock()
     engine = MuseEngine(SimpleNamespace(profile_dir=str(ROOT), chat_timeout=timeout))
     engine.page = SimpleNamespace(js=lambda _s: "")
+
     def poll():
         for start, end, state in states:
             if start <= clock.now < end:
@@ -59,39 +61,68 @@ def run_timed_turn(states, timeout=300):
 # 1. Reddit search pause without stop button for 8s (old code stopped after 0.6s)
 preface = "我来查一下今天 Reddit 上的热门话题。"
 body = "以下是今天 Reddit 上的热门话题：\n\n1. 科技：AI 芯片与开源模型\n2. 游戏：新游发售\n3. 科学：太空探索进展"
-r = run_timed_turn([
-    (0.0, 0.5, ([], False, False)),
-    (0.5, 2.0, ([preface], True, False)),
-    # Tool search gap: text frozen, stop button briefly gone, busy flag also missed.
-    (2.0, 12.0, ([preface], False, False)),
-    (12.0, 13.0, ([preface], True, True)),
-    (13.0, 40.0, ([preface, body], False, False)),
-], timeout=60)
+r = run_timed_turn(
+    [
+        (0.0, 0.5, ([], False, False)),
+        (0.5, 2.0, ([preface], True, False)),
+        # Tool search gap: text frozen, stop button briefly gone, busy flag also missed.
+        (2.0, 12.0, ([preface], False, False)),
+        (12.0, 13.0, ([preface], True, True)),
+        (13.0, 40.0, ([preface, body], False, False)),
+    ],
+    timeout=60,
+)
 assert "error" not in r, r
 assert r["text"] == preface + "\n\n" + body, r
 assert r["elapsed"] < 20.0, r
 print("PASS: Reddit preface survives an 8s stop-less search gap and delivers results")
 
-# 2. Only preface for 50s with no busy indicator -> must not deliver preface as a fake final answer
-r = run_timed_turn([
-    (0.0, 0.5, ([], False, False)),
-    (0.5, 200.0, ([preface], False, False)),
-], timeout=60)
+# 2. Browser page load slow (60s idle, no recognized spinner) -> still completes
+final_r = "刚看了 Reddit 的 r/popular Hot 榜。\n\n• r/AskReddit：圣诞节话题讨论最热烈\n• 科技版：开源模型发布"
+browser_card_label = "Browser\n已完成 · 查询 Reddit 热门话题\n打开预览"
+r = run_timed_turn(
+    [
+        (0.0, 0.5, ([], False, False)),
+        (0.5, 2.0, ([preface], True, False)),
+        (2.0, 62.0, ([preface], False, False)),  # Browser loading, spinner selector missed
+        # Even if Browser card text leaks into bubble list, it must be filtered out:
+        (62.0, 63.0, ([preface, browser_card_label], True, False)),
+        (63.0, 120.0, ([preface, browser_card_label, final_r], False, False)),
+    ],
+    timeout=150,
+)
+assert "error" not in r, r
+assert r["text"] == preface + "\n\n" + final_r, r
+assert "打开预览" not in r["text"] and "Browser" not in r["text"], r["text"]
+print("PASS: 60s slow Browser tool phase survives and tool-card labels are filtered")
+
+# 2b. Only preface forever -> never deliver preface as a fake final answer
+r = run_timed_turn(
+    [
+        (0.0, 0.5, ([], False, False)),
+        (0.5, 200.0, ([preface], False, False)),
+    ],
+    timeout=120,
+)
 assert "error" in r and "查询说明" in r["error"], r
+assert r["elapsed"] >= 90.0, r
 print("PASS: a lone preface never masquerades as a finished answer")
 
 # 3. News bubble draft replaced/re-rendered -> no duplicated article
 p = "我来查一下今天的新闻，顺便看看你之前的偏好。"
 draft = "早上好，maki。今天是 12月24日平安夜。\n\n国际\n俄乌停火开始。\n\n科技\nSpaceX 回收成功。\n\n我个人觉得今天最值得盯的是\n\n深入讲 AI 芯片管制这条\n只看科技/AI 新闻\n只看财经市场"
 final = "早上好，maki。今天是 12月24日平安夜。\n\n国际\n俄乌停火开始。\n\n科技\nSpaceX 回收成功。\n\n我个人觉得今天最值得盯的是 AI 芯片管制法案特朗普签不签。\n\n深入讲 AI 芯片管制这条\n只看科技/AI 新闻\n只看财经市场"
-r = run_timed_turn([
-    (0.0, 0.5, ([], False, False)),
-    (0.5, 2.0, ([p], True, False)),
-    (2.0, 5.0, ([p, draft[:80]], True, False)),
-    (5.0, 9.0, ([p, draft], True, False)),
-    # Final bubble replaces/supersedes draft without preface:
-    (9.0, 20.0, ([p, final], False, False)),
-], timeout=60)
+r = run_timed_turn(
+    [
+        (0.0, 0.5, ([], False, False)),
+        (0.5, 2.0, ([p], True, False)),
+        (2.0, 5.0, ([p, draft[:80]], True, False)),
+        (5.0, 9.0, ([p, draft], True, False)),
+        # Final bubble replaces/supersedes draft without preface:
+        (9.0, 20.0, ([p, final], False, False)),
+    ],
+    timeout=60,
+)
 assert "error" not in r, r
 assert r["text"] == p + "\n\n" + final, r["text"]
 assert r["text"].count("早上好，maki") == 1, r["text"]
@@ -99,20 +130,26 @@ assert "AI 芯片管制法案特朗普签不签" in r["text"], r["text"]
 print("PASS: rewritten news draft is replaced cleanly, article is not duplicated")
 
 # 4. Same-bubble full rewrite from short opening text into full body
-r = run_timed_turn([
-    (0.0, 0.5, ([], False, False)),
-    (0.5, 3.0, ([preface], True, False)),
-    (3.0, 20.0, ([body], False, False)),
-], timeout=60)
+r = run_timed_turn(
+    [
+        (0.0, 0.5, ([], False, False)),
+        (0.5, 3.0, ([preface], True, False)),
+        (3.0, 20.0, ([body], False, False)),
+    ],
+    timeout=60,
+)
 assert r["text"] == body, r
 print("PASS: bubble replacing preface with body yields clean body via snapshot")
 
 # 5. Normal short chat still finishes promptly (~2.5s idle after stop button clears)
-r = run_timed_turn([
-    (0.0, 0.3, ([], False, False)),
-    (0.3, 1.0, (["你好，有什么可以帮你？"], True, False)),
-    (1.0, 20.0, (["你好，有什么可以帮你？"], False, False)),
-], timeout=30)
+r = run_timed_turn(
+    [
+        (0.0, 0.3, ([], False, False)),
+        (0.3, 1.0, (["你好，有什么可以帮你？"], True, False)),
+        (1.0, 20.0, (["你好，有什么可以帮你？"], False, False)),
+    ],
+    timeout=30,
+)
 assert r["text"] == "你好，有什么可以帮你？" and r["elapsed"] < 5.0, r
 print(f"PASS: normal chat completes promptly in {r['elapsed']}s simulated time")
 
@@ -120,10 +157,13 @@ print(f"PASS: normal chat completes promptly in {r['elapsed']}s simulated time")
 calls = []
 fake_page = SimpleNamespace(
     send=lambda m, p=None: calls.append((m, p)),
-    js=lambda script: ("true" if "needs_nav" not in script else True),
+    js=lambda script: "true" if "needs_nav" not in script else True,
 )
 # Directly check the JS condition embedded in reset_thread navigates for chat.
 import inspect
+
 src = inspect.getsource(MuseEngine.reset_thread)
-assert "if (forChat) {\n                    return (window.location.pathname !== '/thread/new') || bubbleCount > 0;" in src
+assert (
+    "if (forChat) {\n                    return (window.location.pathname !== '/thread/new') || bubbleCount > 0;" in src
+)
 print("PASS: chat threads do not reuse previous page history")
