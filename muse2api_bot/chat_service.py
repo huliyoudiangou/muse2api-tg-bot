@@ -70,10 +70,12 @@ class ChatService:
         user_text: str,
         *,
         member_id: int = 0,
+        thread_id: int = 0,
+        standalone: bool = False,
         image_data_uris: list[str] | None = None,
         reply_to_message_id: int | None = None,
     ) -> bool:
-        key = (chat_id, member_id)
+        key = (chat_id, thread_id, member_id)
         if key in self._pending:
             await self.bot.send_message(
                 chat_id=chat_id,
@@ -89,10 +91,10 @@ class ChatService:
         try:
             timeout = self.settings.chat_queue_timeout_seconds
             if timeout and self.limiter.busy:
-                wait_notice = await self._wait_notice(chat_id, reply_to_message_id)
+                wait_notice = await self._wait_notice(chat_id, reply_to_message_id, thread_id)
             async with self.limiter.slot(timeout) as acquired:
                 if not acquired:
-                    await self._cancel_wait(chat_id, wait_notice, reply_to_message_id)
+                    await self._cancel_wait(chat_id, wait_notice, reply_to_message_id, thread_id)
                     wait_notice = None  # The edited timeout notice must stay visible.
                     return False
                 if wait_notice is not None:
@@ -102,6 +104,8 @@ class ChatService:
                     chat_id,
                     user_text,
                     member_id=member_id,
+                    thread_id=thread_id,
+                    standalone=standalone,
                     image_data_uris=image_data_uris,
                     reply_to_message_id=reply_to_message_id,
                 )
@@ -111,7 +115,7 @@ class ChatService:
             if wait_notice is not None:
                 await self._discard_notice(wait_notice)
 
-    async def _wait_notice(self, chat_id: int, reply_to_message_id: int | None) -> Message | None:
+    async def _wait_notice(self, chat_id: int, reply_to_message_id: int | None, thread_id: int = 0) -> Message | None:
         text = (
             f"⏳ 当前任务并发已满（{self.limiter.limit} 个），你的问题已排队"
             f"（最多等待 {self.settings.chat_queue_timeout_seconds} 秒）…"
@@ -119,6 +123,7 @@ class ChatService:
         try:
             return await self.bot.send_message(
                 chat_id=chat_id,
+                message_thread_id=thread_id or None,
                 text=text,
                 reply_to_message_id=reply_to_message_id,
                 disable_web_page_preview=True,
@@ -131,6 +136,7 @@ class ChatService:
         chat_id: int,
         notice: Message | None,
         reply_to_message_id: int | None,
+        thread_id: int = 0,
     ) -> None:
         text = f"⏳ 当前任务并发已达上限（{self.limiter.limit} 个），你的问题还未开始处理，请稍后再问。"
         if notice is not None:
@@ -143,6 +149,7 @@ class ChatService:
             await self.bot.send_message(
                 chat_id=chat_id,
                 text=text,
+                message_thread_id=thread_id or None,
                 reply_to_message_id=reply_to_message_id,
                 disable_web_page_preview=True,
             )
@@ -162,23 +169,38 @@ class ChatService:
         user_text: str,
         *,
         member_id: int,
+        thread_id: int,
+        standalone: bool,
         image_data_uris: list[str] | None,
         reply_to_message_id: int | None,
     ) -> None:
-        chat = await self.db.get_chat_settings(chat_id)
-        history = await self.db.get_history(chat_id, member_id=member_id, limit=self.settings.max_history_messages)
-        messages = build_chat_messages(
-            system_prompt=chat.system_prompt,
-            history=history,
-            user_text=user_text,
-            image_data_uris=image_data_uris,
-        )
+        if standalone:
+            # One-shot /ask: no prior turns and no system wrapper so Muse receives
+            # the bare question, and the turn does not pollute chat history.
+            messages = build_chat_messages(
+                system_prompt="",
+                history=[],
+                user_text=user_text,
+                image_data_uris=image_data_uris,
+            )
+        else:
+            chat = await self.db.get_chat_settings(chat_id, thread_id=thread_id)
+            history = await self.db.get_history(
+                chat_id, member_id=member_id, thread_id=thread_id, limit=self.settings.max_history_messages
+            )
+            messages = build_chat_messages(
+                system_prompt=chat.system_prompt,
+                history=history,
+                user_text=user_text,
+                image_data_uris=image_data_uris,
+            )
         placeholder: Message | None = None
         chunks: list[str] = []
         try:
             placeholder = await self.bot.send_message(
                 chat_id=chat_id,
                 text="⏳ 思考中…",
+                message_thread_id=thread_id or None,
                 reply_to_message_id=reply_to_message_id,
                 disable_web_page_preview=True,
             )
@@ -210,7 +232,9 @@ class ChatService:
                     await self._edit_safe(placeholder, "模型没有返回内容，请稍后重试。")
                 return
 
-            await self._deliver_final(placeholder, chat_id, final)
+            await self._deliver_final(placeholder, chat_id, final, thread_id=thread_id)
+            if standalone:
+                return
             user_record = user_text
             if image_data_uris:
                 user_record = f"{user_text or '请描述并分析这张图片。'}\n[附带 {len(image_data_uris)} 张图片]"
@@ -219,6 +243,7 @@ class ChatService:
                 "user",
                 user_record or "（空消息）",
                 member_id=member_id,
+                thread_id=thread_id,
                 max_messages=self.settings.max_history_messages,
             )
             await self.db.add_message(
@@ -226,6 +251,7 @@ class ChatService:
                 "assistant",
                 final,
                 member_id=member_id,
+                thread_id=thread_id,
                 max_messages=self.settings.max_history_messages,
             )
         except asyncio.CancelledError:
@@ -250,15 +276,19 @@ class ChatService:
         except TelegramAPIError:
             pass
 
-    async def _deliver_final(self, placeholder: Message | None, chat_id: int, final: str) -> None:
+    async def _deliver_final(self, placeholder: Message | None, chat_id: int, final: str, thread_id: int = 0) -> None:
         pieces = split_message(final)
         delivered = False
         if placeholder is not None:
             delivered = await self._edit_safe(placeholder, pieces[0])
         if not delivered:
-            await self.bot.send_message(chat_id=chat_id, text=pieces[0], disable_web_page_preview=True)
+            await self.bot.send_message(
+                chat_id=chat_id, text=pieces[0], message_thread_id=thread_id or None, disable_web_page_preview=True
+            )
         for piece in pieces[1:]:
-            await self.bot.send_message(chat_id=chat_id, text=piece, disable_web_page_preview=True)
+            await self.bot.send_message(
+                chat_id=chat_id, text=piece, message_thread_id=thread_id or None, disable_web_page_preview=True
+            )
 
     async def _edit_safe(self, message: Message, text: str) -> bool:
         try:

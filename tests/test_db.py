@@ -34,6 +34,40 @@ async def test_upgrade_v2_history_is_preserved_without_leaking_to_group_members(
             await db.close()
 
 
+async def test_v3_settings_and_messages_migrate_to_v4(tmp_path) -> None:
+    path = tmp_path / "v3.sqlite3"
+    old = sqlite3.connect(path)
+    old.executescript("""
+        CREATE TABLE chat_settings (
+            chat_id INTEGER PRIMARY KEY,
+            image_ratio TEXT NOT NULL, video_ratio TEXT NOT NULL,
+            video_duration INTEGER NOT NULL, video_mode TEXT NOT NULL,
+            system_prompt TEXT NOT NULL, updated_at REAL NOT NULL
+        );
+        INSERT INTO chat_settings VALUES (-100, '16:9', '9:16', 10, 'edit', '设定', 123.0);
+        CREATE TABLE messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
+            member_id INTEGER NOT NULL DEFAULT 0, role TEXT NOT NULL, content TEXT NOT NULL, created_at REAL NOT NULL
+        );
+        INSERT INTO messages (chat_id, member_id, role, content, created_at) VALUES (-100, 7, 'user', '旧问题', 1);
+        PRAGMA user_version=3;
+    """)
+    old.close()
+    db = Database(path)
+    await db.initialize()
+    try:
+        s = await db.get_chat_settings(-100)
+        assert s.image_ratio == "16:9" and s.video_duration == 10 and s.system_prompt == "设定"
+        assert (await db.get_history(-100, member_id=7, limit=5))[0]["content"] == "旧问题"
+        # A new topic starts clean and can have independent settings.
+        assert await db.get_history(-100, member_id=7, thread_id=555, limit=5) == []
+        s2 = await db.update_chat_settings(-100, thread_id=555, image_ratio="1:1")
+        assert s2.image_ratio == "1:1"
+        assert (await db.get_chat_settings(-100)).image_ratio == "16:9"
+    finally:
+        await db.close()
+
+
 @pytest.mark.asyncio
 async def test_chat_settings_and_history(tmp_path) -> None:
     db = Database(tmp_path / "bot.sqlite3")

@@ -39,6 +39,8 @@ def build_chat_router(
             int(message.chat.id),
             prompt,
             member_id=message.from_user.id if message.chat.type != "private" else 0,
+            thread_id=int(message.message_thread_id or 0),
+            standalone=True,
             reply_to_message_id=message.message_id,
         )
 
@@ -103,6 +105,7 @@ def build_chat_router(
             chat_id,
             text,
             member_id=message.from_user.id if message.chat.type != "private" else 0,
+            thread_id=int(message.message_thread_id or 0),
             reply_to_message_id=message.message_id,
         )
 

@@ -29,22 +29,25 @@ from .constants import (
 )
 from .models import ChatSettings
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS chat_settings (
-    chat_id INTEGER PRIMARY KEY,
+    chat_id INTEGER NOT NULL,
+    thread_id INTEGER NOT NULL DEFAULT 0,
     image_ratio TEXT NOT NULL,
     video_ratio TEXT NOT NULL,
     video_duration INTEGER NOT NULL,
     video_mode TEXT NOT NULL,
     system_prompt TEXT NOT NULL,
-    updated_at REAL NOT NULL
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (chat_id, thread_id)
 );
 
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     chat_id INTEGER NOT NULL,
+    thread_id INTEGER NOT NULL DEFAULT 0,
     member_id INTEGER NOT NULL DEFAULT 0,
     role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
     content TEXT NOT NULL,
@@ -166,14 +169,31 @@ class Database:
         await connection.execute("PRAGMA journal_mode=WAL")
         await connection.execute("PRAGMA foreign_keys=ON")
         await connection.execute("PRAGMA busy_timeout=30000")
-        await connection.executescript(_SCHEMA)
-        # Private chats keep member_id=0. Legacy shared group history must not
-        # become the personal context of any individual group member.
+        # Upgrade legacy single-PK chat_settings (v3 and older) in place.
+        async with connection.execute("PRAGMA table_info(chat_settings)") as cursor:
+            settings_cols = {row["name"] for row in await cursor.fetchall()}
+        if settings_cols and "thread_id" not in settings_cols:
+            await connection.execute("ALTER TABLE chat_settings RENAME TO chat_settings_v3_backup")
+            await connection.executescript(_SCHEMA)
+            await connection.execute(
+                "INSERT INTO chat_settings "
+                "(chat_id, thread_id, image_ratio, video_ratio, video_duration, video_mode, system_prompt, updated_at) "
+                "SELECT chat_id, 0, image_ratio, video_ratio, video_duration, video_mode, system_prompt, updated_at "
+                "FROM chat_settings_v3_backup"
+            )
+            await connection.execute("DROP TABLE chat_settings_v3_backup")
+        else:
+            await connection.executescript(_SCHEMA)
+
         async with connection.execute("PRAGMA table_info(messages)") as cursor:
             columns = {row["name"] for row in await cursor.fetchall()}
         if "member_id" not in columns:
             await connection.execute("ALTER TABLE messages ADD COLUMN member_id INTEGER NOT NULL DEFAULT 0")
-        await connection.execute("CREATE INDEX IF NOT EXISTS idx_messages_member ON messages(chat_id, member_id, id)")
+        if "thread_id" not in columns:
+            await connection.execute("ALTER TABLE messages ADD COLUMN thread_id INTEGER NOT NULL DEFAULT 0")
+        await connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_messages_scope ON messages(chat_id, thread_id, member_id, id)"
+        )
         await connection.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         await connection.commit()
 
@@ -185,17 +205,20 @@ class Database:
     # ------------------------------------------------------------------
     # Chat settings
     # ------------------------------------------------------------------
-    async def get_chat_settings(self, chat_id: int) -> ChatSettings:
-        cursor = await self.connection.execute("SELECT * FROM chat_settings WHERE chat_id = ?", (chat_id,))
+    async def get_chat_settings(self, chat_id: int, thread_id: int = 0) -> ChatSettings:
+        cursor = await self.connection.execute(
+            "SELECT * FROM chat_settings WHERE chat_id = ? AND thread_id = ?", (chat_id, thread_id)
+        )
         row = await cursor.fetchone()
         await cursor.close()
         if row is None:
             await self.connection.execute(
                 "INSERT OR IGNORE INTO chat_settings "
-                "(chat_id, image_ratio, video_ratio, video_duration, video_mode, system_prompt, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "(chat_id, thread_id, image_ratio, video_ratio, video_duration, video_mode, system_prompt, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     chat_id,
+                    thread_id,
                     DEFAULT_IMAGE_RATIO,
                     DEFAULT_VIDEO_RATIO,
                     DEFAULT_VIDEO_DURATION,
@@ -205,7 +228,9 @@ class Database:
                 ),
             )
             await self.connection.commit()
-            cursor = await self.connection.execute("SELECT * FROM chat_settings WHERE chat_id = ?", (chat_id,))
+            cursor = await self.connection.execute(
+                "SELECT * FROM chat_settings WHERE chat_id = ? AND thread_id = ?", (chat_id, thread_id)
+            )
             row = await cursor.fetchone()
             await cursor.close()
         if row is None:
@@ -220,8 +245,8 @@ class Database:
             updated_at=float(row["updated_at"]),
         )
 
-    async def update_chat_settings(self, chat_id: int, **fields: Any) -> ChatSettings:
-        await self.get_chat_settings(chat_id)
+    async def update_chat_settings(self, chat_id: int, thread_id: int = 0, **fields: Any) -> ChatSettings:
+        await self.get_chat_settings(chat_id, thread_id=thread_id)
         updates: dict[str, Any] = {}
         for key, value in fields.items():
             if key not in _SETTINGS_FIELDS:
@@ -248,43 +273,58 @@ class Database:
         if updates:
             updates["updated_at"] = time.time()
             assignments = ", ".join(f"{key} = ?" for key in updates)
-            values = [*list(updates.values()), chat_id]
-            await self.connection.execute(f"UPDATE chat_settings SET {assignments} WHERE chat_id = ?", values)
+            values = [*list(updates.values()), chat_id, thread_id]
+            await self.connection.execute(
+                f"UPDATE chat_settings SET {assignments} WHERE chat_id = ? AND thread_id = ?", values
+            )
             await self.connection.commit()
-        return await self.get_chat_settings(chat_id)
+        return await self.get_chat_settings(chat_id, thread_id=thread_id)
 
     # ------------------------------------------------------------------
     # Conversation history
     # ------------------------------------------------------------------
     async def add_message(
-        self, chat_id: int, role: str, content: str, *, max_messages: int, member_id: int = 0
+        self,
+        chat_id: int,
+        role: str,
+        content: str,
+        *,
+        max_messages: int,
+        member_id: int = 0,
+        thread_id: int = 0,
     ) -> None:
         if role not in {"user", "assistant"}:
             raise ValueError("无效的消息角色")
         await self.connection.execute(
-            "INSERT INTO messages (chat_id, member_id, role, content, created_at) VALUES (?, ?, ?, ?, ?)",
-            (chat_id, member_id, role, content, time.time()),
+            "INSERT INTO messages (chat_id, thread_id, member_id, role, content, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (chat_id, thread_id, member_id, role, content, time.time()),
         )
         if max_messages > 0:
             await self.connection.execute(
-                "DELETE FROM messages WHERE chat_id = ? AND member_id = ? AND id NOT IN ("
-                "SELECT id FROM messages WHERE chat_id = ? AND member_id = ? ORDER BY id DESC LIMIT ?"
+                "DELETE FROM messages WHERE chat_id = ? AND thread_id = ? AND member_id = ? AND id NOT IN ("
+                "SELECT id FROM messages WHERE chat_id = ? AND thread_id = ? AND member_id = ? "
+                "ORDER BY id DESC LIMIT ?"
                 ")",
-                (chat_id, member_id, chat_id, member_id, max_messages),
+                (chat_id, thread_id, member_id, chat_id, thread_id, member_id, max_messages),
             )
         await self.connection.commit()
 
-    async def get_history(self, chat_id: int, *, limit: int, member_id: int = 0) -> list[dict[str, str]]:
+    async def get_history(
+        self, chat_id: int, *, limit: int, member_id: int = 0, thread_id: int = 0
+    ) -> list[dict[str, str]]:
         cursor = await self.connection.execute(
-            "SELECT role, content FROM messages WHERE chat_id = ? AND member_id = ? ORDER BY id DESC LIMIT ?",
-            (chat_id, member_id, limit),
+            "SELECT role, content FROM messages WHERE chat_id = ? AND thread_id = ? AND member_id = ? "
+            "ORDER BY id DESC LIMIT ?",
+            (chat_id, thread_id, member_id, limit),
         )
         rows = await cursor.fetchall()
         await cursor.close()
         return [{"role": str(row["role"]), "content": str(row["content"])} for row in reversed(rows)]
 
-    async def clear_history(self, chat_id: int) -> int:
-        cursor = await self.connection.execute("DELETE FROM messages WHERE chat_id = ?", (chat_id,))
+    async def clear_history(self, chat_id: int, thread_id: int = 0) -> int:
+        cursor = await self.connection.execute(
+            "DELETE FROM messages WHERE chat_id = ? AND thread_id = ?", (chat_id, thread_id)
+        )
         await self.connection.commit()
         return max(0, cursor.rowcount or 0)
 

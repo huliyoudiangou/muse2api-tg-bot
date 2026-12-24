@@ -106,7 +106,8 @@ def build_common_router(
 
     @router.message(Command("settings"))
     async def settings_command(message: Message) -> None:
-        chat = await db.get_chat_settings(int(message.chat.id))
+        thread_id = int(message.message_thread_id or 0)
+        chat = await db.get_chat_settings(int(message.chat.id), thread_id=thread_id)
         await message.answer(
             format_settings(chat, max_history=settings.max_history_messages),
             reply_markup=settings_keyboard(chat),
@@ -116,13 +117,14 @@ def build_common_router(
 
     @router.message(Command("clear", "reset"))
     async def clear_command(message: Message) -> None:
-        removed = await db.clear_history(int(message.chat.id))
-        scope = "当前会话" if message.chat.type == "private" else "本群全部成员的对话"
+        removed = await db.clear_history(int(message.chat.id), thread_id=int(message.message_thread_id or 0))
+        scope = "当前话题/会话" if message.chat.type == "private" else "本群当前话题全部成员的对话"
         await message.answer(f"🧹 已清空{scope}上下文（移除 {removed} 条消息）。\n设置和进行中的媒体任务不受影响。")
 
     @router.message(Command("system"))
     async def system_command(message: Message, command: CommandObject) -> None:
-        chat = await db.get_chat_settings(int(message.chat.id))
+        thread_id = int(message.message_thread_id or 0)
+        chat = await db.get_chat_settings(int(message.chat.id), thread_id=thread_id)
         args = (command.args or "").strip()
         if not args:
             current = chat.system_prompt.strip() or "（未设置）"
@@ -134,13 +136,13 @@ def build_common_router(
             )
             return
         if args.lower() in {"reset", "默认", "reset_default"}:
-            await db.update_chat_settings(int(message.chat.id), system_prompt=DEFAULT_SYSTEM_PROMPT)
+            await db.update_chat_settings(int(message.chat.id), thread_id, system_prompt=DEFAULT_SYSTEM_PROMPT)
             await message.answer("✅ 系统提示词已恢复默认。")
             return
         if len(args) > 8000:
             await message.answer("系统提示词过长（最多 8000 个字符）。")
             return
-        await db.update_chat_settings(int(message.chat.id), system_prompt=args)
+        await db.update_chat_settings(int(message.chat.id), thread_id, system_prompt=args)
         await message.answer("✅ 系统提示词已更新。上下文消息不会被删除。")
 
     @router.message(Command("jobs"))
@@ -217,6 +219,7 @@ def build_common_router(
             await callback.answer("该消息已不可用。", show_alert=True)
             return
         chat_id = int(callback.message.chat.id)
+        thread_id = int(callback.message.message_thread_id or 0)
         data = callback.data or ""
 
         if data == "menu:close":
@@ -247,7 +250,7 @@ def build_common_router(
 
         if data == "menu:settings":
             await callback.answer()
-            chat = await db.get_chat_settings(chat_id)
+            chat = await db.get_chat_settings(chat_id, thread_id=thread_id)
             await _edit_callback_message(
                 callback,
                 format_settings(chat, max_history=settings.max_history_messages),
@@ -262,7 +265,7 @@ def build_common_router(
             return
 
         if data == "menu:clear":
-            removed = await db.clear_history(chat_id)
+            removed = await db.clear_history(chat_id, thread_id=thread_id)
             await callback.answer(f"已清空 {removed} 条上下文消息。")
             return
 
@@ -298,7 +301,7 @@ def build_common_router(
             if key == "video_duration":
                 update_value = int(value)
             try:
-                chat = await db.update_chat_settings(chat_id, **{key: update_value})
+                chat = await db.update_chat_settings(chat_id, thread_id=thread_id, **{key: update_value})
             except ValueError as exc:
                 await callback.answer(str(exc), show_alert=True)
                 return

@@ -53,6 +53,7 @@ class MediaBatch:
     user_id: int
     chat_type: str
     media_group_id: str | None
+    thread_id: int = 0
     messages: list[Message] = field(default_factory=list)
     caption: str = ""
     addressed: bool = False
@@ -95,6 +96,7 @@ class MediaGroupCollector:
                 user_id=int(message.from_user.id),
                 chat_type=message.chat.type,
                 media_group_id=message.media_group_id,
+                thread_id=int(message.message_thread_id or 0),
             )
             self._batches[key] = batch
         batch.messages.append(message)
@@ -200,6 +202,8 @@ def build_media_router(
                 batch.chat_id,
                 prompt or "请描述并分析这张图片。",
                 member_id=batch.user_id if batch.chat_type != "private" else 0,
+                thread_id=batch.thread_id,
+                standalone=batch.caption.lstrip().startswith("/ask"),
                 image_data_uris=image_uris,
                 reply_to_message_id=batch.first_message_id,
             )
@@ -216,7 +220,7 @@ def build_media_router(
         if not await ensure_capacity(representative, manager):
             return
         prompt = prompt.strip() or default_prompt(action)
-        chat = await db.get_chat_settings(batch.chat_id)
+        chat = await db.get_chat_settings(batch.chat_id, thread_id=batch.thread_id)
         params = build_generation_params(
             action,
             prompt,
@@ -296,6 +300,7 @@ def build_media_router(
                     user_id=int(message.from_user.id),
                     chat_type=message.chat.type,
                     media_group_id=None,
+                    thread_id=int(message.message_thread_id or 0),
                     messages=[message],
                     caption=(message.caption or "").strip(),
                     addressed=message.chat.type == "private"

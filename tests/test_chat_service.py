@@ -58,9 +58,11 @@ class SlowClient:
         self.active = 0
         self.max_active = 0
         self.calls = 0
+        self.received: list[list[dict]] = []
 
     async def stream_chat(self, messages, *, model=None, timeout=300.0):  # noqa: ANN001, ANN201
         self.calls += 1
+        self.received.append(list(messages))
         self.active += 1
         self.max_active = max(self.max_active, self.active)
         try:
@@ -211,6 +213,43 @@ async def test_timeout_keeps_visible_retry_message(tmp_path: Path) -> None:
         assert "稍后再问" in bot.edits[-1]["text"]
         assert not bot.deleted and client.calls == 0
         assert await service.run(-100, "重试", member_id=7)
+    finally:
+        await db.close()
+
+
+async def test_standalone_ask_has_no_history_and_does_not_pollute(tmp_path: Path) -> None:
+    service, db, _bot, client = await make_service(tmp_path)
+    try:
+        assert await service.run(-100, "第一问", member_id=1, thread_id=55)
+        history_after_first = await db.get_history(-100, member_id=1, thread_id=55, limit=10)
+        assert len(history_after_first) == 2
+
+        assert await service.run(-100, "独立提问", member_id=1, thread_id=55, standalone=True)
+        sent = client.received[-1]
+        assert sent == [{"role": "user", "content": "独立提问"}], sent
+        assert (await db.get_history(-100, member_id=1, thread_id=55, limit=10)) == history_after_first
+    finally:
+        await db.close()
+
+
+async def test_forum_topics_have_isolated_history_and_pending_state(tmp_path: Path) -> None:
+    service, db, _bot, client = await make_service(tmp_path)
+    try:
+        await asyncio.gather(
+            service.run(-100, "话题A的问题", member_id=1, thread_id=101),
+            service.run(-100, "话题B的问题", member_id=1, thread_id=102),
+        )
+        # Concurrent turns in different topics of the same group overlap.
+        assert client.max_active == 2
+        a = await db.get_history(-100, member_id=1, thread_id=101, limit=10)
+        b = await db.get_history(-100, member_id=1, thread_id=102, limit=10)
+        assert [m["content"] for m in a] == ["话题A的问题", "答案"], a
+        assert [m["content"] for m in b] == ["话题B的问题", "答案"], b
+        # Follow-up in topic A includes only topic A history.
+        await service.run(-100, "话题A的追问", member_id=1, thread_id=101)
+        follow_up = client.received[-1]
+        assert "话题B的问题" not in str(follow_up) and "话题A的问题" in str(follow_up), follow_up
+        assert await db.get_history(-100, member_id=1, thread_id=0, limit=10) == []
     finally:
         await db.close()
 

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Isolate conversation history, settings and pending locks by Telegram forum
+  topic (`message_thread_id`) in addition to `(chat_id, member_id)`. New topics
+  start with empty context instead of sharing prior questions from other topics.
+- `/ask` is now a standalone one-shot question: it carries no history or system
+  wrapper (Muse receives the bare question text) and is not stored in history.
+  Plain text / reply messages remain multi-turn with `/clear` to reset.
+- Database schema v4 migrates existing `chat_settings` and `messages` in place.
+
 - Generalize tool-card detection beyond fixed labels: any Browser/Search/Shell
   card with step labels such as `Switching… / Open browser` is filtered out of
   prose and tracked as active turn state. Once a tool card is involved, a turn

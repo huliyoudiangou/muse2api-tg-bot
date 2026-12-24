@@ -35,7 +35,7 @@ async def submit_text_generation(
         return None
     if not await ensure_capacity(message, manager):
         return None
-    chat = await db.get_chat_settings(int(message.chat.id))
+    chat = await db.get_chat_settings(int(message.chat.id), thread_id=int(message.message_thread_id or 0))
     params = build_generation_params(
         kind,
         prompt,
