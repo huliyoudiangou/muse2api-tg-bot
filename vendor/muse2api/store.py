@@ -197,6 +197,11 @@ class Store:
         item = {k: v for k, v in account.items() if k not in ("cookies", "proxy")}
         item["proxy"] = public_proxy(account.get("proxy"))
         item["cookie_count"] = len(account.get("cookies", {}))
+        # One-way fingerprint for duplicate detection; cannot be used to log in.
+        ck = account.get("cookies") or {}
+        if ck.get("hatch_sess"):
+            from hashlib import sha256
+            item["sess_hash"] = sha256(str(ck["hatch_sess"]).encode()).hexdigest()[:16]
         return item
 
     def list_accounts(self) -> list[dict]:

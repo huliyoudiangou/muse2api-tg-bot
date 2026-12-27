@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Add duplicate cookie detection and button-confirmed deduplication via
+  `/cookies dup` and the `/cookies` keyboard. Upstream `/admin/accounts` now
+  exposes a one-way `sess_hash` (SHA-256 prefix of `hatch_sess`) instead of raw
+  cookies so accounts imported from any channel can be matched safely. Only
+  identical session tokens are grouped (device-cookie-only matches are never
+  auto-merged); each group keeps the longest session expiry (tie-break: tested
+  healthy and enabled). Confirmation cards list both the kept and to-be-removed
+  accounts (labels, full IDs, expiries), and confirmed removals use the same
+  tombstone guard against folder re-import.
+
 - Add button-confirmed cookie account deletion: `/cookies clear` (only confirmed
   invalid accounts, never unconfirmed ones), `/cookies del <label|id>` (specific
   accounts), per-account/cleanup buttons under `/cookies`, and a cleanup button on

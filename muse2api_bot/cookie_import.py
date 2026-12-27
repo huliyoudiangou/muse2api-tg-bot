@@ -63,6 +63,55 @@ class ImportOutcome:
 
 
 @dataclass(slots=True)
+class DuplicateGroup:
+    reason: str
+    keep: dict[str, Any]
+    remove: list[dict[str, Any]]
+
+
+def account_expiry_ts(account: Mapping[str, Any]) -> int:
+    """Session expiry (`sess_expires_at`) preferred, falling back to `expires_at`."""
+    for key in ("sess_expires_at", "expires_at"):
+        value = account.get(key)
+        try:
+            if value is not None and int(value) > 0:
+                return int(value)
+        except (TypeError, ValueError):
+            continue
+    return 0
+
+
+def find_duplicate_groups(accounts: list[dict[str, Any]]) -> list[DuplicateGroup]:
+    """Group accounts sharing an identical `sess_hash` (same 30-day `hatch_sess`).
+
+    Deliberately does NOT merge accounts that merely share a browser cookie jar
+    (same browser logged into two different Muse accounts would share device
+    cookies but have different `hatch_sess` tokens).
+    """
+    by_hash: dict[str, list[dict[str, Any]]] = {}
+    for account in accounts:
+        fingerprint = str(account.get("sess_hash") or "")
+        if fingerprint:
+            by_hash.setdefault(fingerprint, []).append(account)
+
+    groups: list[DuplicateGroup] = []
+    for items in by_hash.values():
+        if len(items) < 2:
+            continue
+        ordered = sorted(
+            items,
+            key=lambda a: (
+                account_expiry_ts(a),
+                1 if a.get("ok") is True else 0,
+                1 if a.get("enabled", True) else 0,
+            ),
+            reverse=True,
+        )
+        groups.append(DuplicateGroup(reason="hatch_sess 会话令牌相同", keep=ordered[0], remove=ordered[1:]))
+    return groups
+
+
+@dataclass(slots=True)
 class CookieTestResult:
     label: str
     account_id: str

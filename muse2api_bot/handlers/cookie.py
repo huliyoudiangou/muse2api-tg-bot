@@ -16,8 +16,11 @@ from ..config import Settings
 from ..cookie_import import (
     CookieImportService,
     CookieTestResult,
+    DuplicateGroup,
     ImportOutcome,
     ScanSummary,
+    account_expiry_ts,
+    find_duplicate_groups,
     looks_like_cookie_document,
     looks_like_cookie_text,
     sanitize_label,
@@ -151,6 +154,39 @@ def _account_brief(account: dict) -> str:
     return f"{label}（ID: {account_id}，Cookie {count} 条，{_account_status_text(account)}）"
 
 
+def _dup_expiry_text(account: dict) -> str:
+    ts = account_expiry_ts(account)
+    stamp = datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts else "未知"
+    return f"有效期至 {stamp}"
+
+
+def _dedup_text(groups: list[DuplicateGroup]) -> str:
+    total_remove = sum(len(g.remove) for g in groups)
+    lines = [
+        "🔍 二次确认：重复 Cookie 账号清理",
+        "",
+        f"发现 {len(groups)} 组重复账号（依据：hatch_sess 会话令牌相同），共 {total_remove} 个待删除。",
+        "保留规则：每组保留有效期最长的账号（相同则优先保留已测试通过、已启用的）。",
+        "",
+    ]
+    for idx, group in enumerate(groups[:12], start=1):
+        keep = group.keep
+        keep_label = sanitize_label(keep.get("label") or keep.get("id") or "?")
+        keep_id = str(keep.get("id") or "?")
+        lines.append(f"第 {idx} 组（{group.reason}）：")
+        lines.append(f"  ✅ 保留：{keep_label}（ID: {keep_id}，{_dup_expiry_text(keep)}）")
+        lines.append("  🗑 待删除：")
+        for item in group.remove[:10]:
+            ilabel = sanitize_label(item.get("label") or item.get("id") or "?")
+            iid = str(item.get("id") or "?")
+            lines.append(f"     - {ilabel}（ID: {iid}，{_dup_expiry_text(item)}）")
+        lines.append("")
+    if len(groups) > 12:
+        lines.append(f"… 另有 {len(groups) - 12} 组，点确认将全部按上述规则处理。\n")
+    lines.append("只删除标为【🗑 待删除】的账号，保留的账号不会被删。宿主机源文件不删除。")
+    return truncate("\n".join(lines), 3900)
+
+
 def _empty_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[])
 
@@ -244,16 +280,18 @@ def build_cookie_router(
 
     def _status_kb(accounts: list[dict]) -> InlineKeyboardMarkup | None:
         invalid = [a for a in accounts if _is_invalid_account(a)][:10]
-        if not invalid:
-            return None
         rows: list[list[InlineKeyboardButton]] = [
-            [
-                InlineKeyboardButton(
-                    text=f"🗑 清理全部失效 Cookie（{len(invalid)} 个）",
-                    callback_data="ck:p:curinvalid",
-                )
-            ]
+            [InlineKeyboardButton(text="🔍 Cookie 查重（保留有效期最长）", callback_data="ck:dup")]
         ]
+        if invalid:
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text=f"🗑 清理全部失效 Cookie（{len(invalid)} 个）",
+                        callback_data="ck:p:curinvalid",
+                    )
+                ]
+            )
         for account in invalid:
             aid = str(account.get("id") or "")
             label = sanitize_label(account.get("label") or aid)[:18]
@@ -347,6 +385,20 @@ def build_cookie_router(
                 )
             except TelegramAPIError:
                 await message.answer(_format_test_results(results, len(targets), final=True), reply_markup=result_kb)
+            return
+
+        if first_token in {"dup", "dedup", "查重", "去重"}:
+            try:
+                accounts = await client.list_accounts()
+            except MuseAPIError as exc:
+                await message.answer(f"❌ 读取账号池失败：{exc.user_message()}")
+                return
+            groups = find_duplicate_groups(accounts)
+            if not groups:
+                await message.answer("✅ 没有发现重复的 Cookie 账号（按 hatch_sess 会话令牌比对）。")
+                return
+            remove_ids = [str(item.get("id")) for g in groups for item in g.remove if item.get("id")]
+            await message.answer(_dedup_text(groups), reply_markup=_confirm_kb(_store_selection(remove_ids)))
             return
 
         if first_token in {"clear", "clean", "清理", "清理失效"}:
@@ -479,6 +531,7 @@ def build_cookie_router(
                 "• 文件名（去掉扩展名）就是账号标签；同一个标签再次导入会更新同一个账号",
                 "• /cookies test [标签] 实测 Cookie 是否有效（失效会自动停用，发新 Cookie 会自动启用）",
                 "• /cookies clear 弹按钮二次确认后清理失效 Cookie；/cookies del 标签 删除指定账号",
+                "• /cookies dup Cookie 查重，弹按钮确认后保留每组有效期最长的账号",
             ]
         )
         await message.answer(
@@ -533,6 +586,23 @@ def build_cookie_router(
                 return
             ordered_ids = [str(a.get("id")) for a in targets]
             await _safe_edit(_confirm_text(targets), _confirm_kb(_store_selection(ordered_ids)))
+
+        if action == "dup":
+            try:
+                accounts = await client.list_accounts()
+            except MuseAPIError as exc:
+                await _safe_edit(f"❌ 读取账号池失败：{exc.user_message()}")
+                await callback.answer("读取失败")
+                return
+            groups = find_duplicate_groups(accounts)
+            if not groups:
+                await _safe_edit("✅ 没有发现重复的 Cookie 账号（按 hatch_sess 会话令牌比对）。")
+                await callback.answer("没有重复")
+                return
+            remove_ids = [str(item.get("id")) for g in groups for item in g.remove if item.get("id")]
+            await _safe_edit(_dedup_text(groups), _confirm_kb(_store_selection(remove_ids)))
+            await callback.answer()
+            return
 
         if action == "one":
             await _show_confirm(ids=[token])
