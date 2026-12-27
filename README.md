@@ -1,6 +1,6 @@
 # Muse2API Telegram Bot
 
-一个面向 **Muse2API v1.6.18** 的完整 Telegram 机器人：支持流式对话、异步生图、4–30 秒视频、视频编辑/续拍、多参考素材、持久化任务队列，并提供 **Muse2API + Bot 同仓库 docker compose 一键部署**。
+一个面向 **Muse2API v1.6.20** 的完整 Telegram 机器人：支持流式对话、异步生图、4–30 秒视频、视频编辑/续拍、多参考素材、持久化任务队列，并提供 **Muse2API + Bot 同仓库 docker compose 一键部署**。
 
 本项目的接口实现对齐上游 [czg86389-hub/muse2api](https://github.com/czg86389-hub/muse2api) 的最新异步接口，并吸收了 [zam1238/muse2api-tg-bot](https://github.com/zam1238/muse2api-tg-bot) 的中文交互思路。
 
@@ -8,7 +8,7 @@
 
 | 能力 | 旧 Bot | 本项目 |
 |---|---|---|
-| Muse2API 版本 | 按旧接口写死 | 当前内置 **v1.6.19**，并对齐其最新接口 |
+| Muse2API 版本 | 按旧接口写死 | 当前内置 **v1.6.20**，并对齐其最新接口 |
 | 生图 | 同步请求，长耗时容易断 | `POST /v1/images/tasks` 异步任务 + 轮询 + `Idempotency-Key` |
 | 视频时长/画幅 | 3–15 秒、最多两种画幅 | 4–30 秒、6 种画幅、视频编辑/续拍 |
 | 参考素材 | 单图 | 最多 10 个图片/视频/音频/PDF/Word，相册批处理 |
@@ -387,7 +387,8 @@ TELEGRAM_LOCAL_MODE=true
 | `MUSE2API_PUBLIC_BASE` | 空 | 公开访问前缀，用于生成可访问媒体链接 |
 | `MUSE2API_CONCURRENCY` | `2` | 上游最大并发任务数 |
 | `MUSE2API_IMAGE_TIMEOUT` | `240` | 上游生图超时（秒） |
-| `MUSE2API_VIDEO_TIMEOUT` | `600` | 上游视频超时（秒） |
+| `MUSE2API_VIDEO_TIMEOUT` | `600` | 上游视频超时基准（秒）；v1.6.20 起按时长分档（≤12s 至少 420s、13–20s 至少 600s、21–30s 至少 840s），此值大于 420 时取两者较大值 |
+| `MUSE2API_FIRST_NAV_WAIT` | `12` | 首轮冷页面导航未就绪时自动重发 `Page.navigate` 的等待秒数（总等待仍受 `MUSE2API_LOGIN_WAIT` 限制） |
 | `MUSE2API_CHAT_TIMEOUT` | `600` | 对话生成超时（秒），同时作用于内置 Muse2API 与 Bot 的 HTTP 等待 |
 | `MUSE2API_DELIVERY_RETRIES` | `1` | 提示词未确认送达时的额外换号重试次数，优先换不同代理出口 |
 | `GITHUB_PROXY_PREFIX` | 空 | 仅用于管理台版本检查的 GitHub 加速前缀；Compose 已禁用容器内一键升级，配置 `GITHUB_TOKEN` 时默认禁用前缀 |
@@ -413,7 +414,7 @@ TELEGRAM_LOCAL_MODE=true
   APT_MIRROR=https://mirrors.aliyun.com
   ```
 
-  也可在宿主机配置 Docker daemon 的 `registry-mirrors`。镜像源可用性取决于你的网络，请替换为实际可访问的地址。`vendor/muse2api/Dockerfile` 增加了 `PYTHON_BASE`、`APT_MIRROR` 构建参数、apt 重试配置，并让 uvicorn 监听 `MUSE2API_PORT`（默认 18610，Compose 覆盖为 10625）。内置引擎基于 v1.6.19，另叠加了视频文本确认等待、页面气泡消失保护和调试转储补丁，保留上游的 8 MiB 参考图预压缩、周额度换号、异代理故障转移等新功能。
+  也可在宿主机配置 Docker daemon 的 `registry-mirrors`。镜像源可用性取决于你的网络，请替换为实际可访问的地址。`vendor/muse2api/Dockerfile` 增加了 `PYTHON_BASE`、`APT_MIRROR` 构建参数、apt 重试配置，并让 uvicorn 监听 `MUSE2API_PORT`（默认 18610，Compose 覆盖为 10625）。内置引擎基于正式版 **v1.6.20**，叠加了本项目的视频文本确认等待、页面气泡消失保护、多段对话检索停顿与思考间隙保护、链接与列表提取修复等补丁；同时保留上游的 8 MiB 参考图预压缩、多参考图弹窗取图隔离（#100）、单图 `[图1]`/`@Image1` 对照、直出免反问、视频公平选号与按 `weekly_reset` 冷却、异代理故障转移等新功能。
 
 ## 群聊使用
 
@@ -465,16 +466,24 @@ Bot 数据保存在 `bot_data` 卷，重建镜像不会丢失 SQLite 和进行�
 
 ### 更新内置 Muse2API
 
-当前仓库固定内置 v1.6.18。要同步到新的上游标签：
+当前仓库固定内置正式版 v1.6.20（不含上游未发版的 main 分支改动）。要同步到新的上游**正式版标签**：
 
 ```bash
-bash scripts/update-upstream.sh v1.6.19
-# 审阅上游 README/API 差异并运行测试
-docker compose build --no-cache muse2api tg-bot
-docker compose up -d
+bash scripts/update-upstream.sh v1.6.21
 ```
 
-也可以手动替换 `vendor/muse2api`。升级上游后，Bot 的请求/响应适配可能需要同步调整，不能假设任意新版本自动兼容。Compose 中设置了 `MUSE2API_MANAGED_DEPLOYMENT=1`，管理面板不会尝试在容器内自更新；升级应在宿主机通过重建镜像完成。
+`scripts/update-upstream.sh` 会读取本地当前版本号，下载原版旧标签与目标标签压缩包，对每个文件做**三方合并（git merge-file）**：本项目加的端口、视频等待、对话流与链接排版补丁会自动保留；若上游与本地改动发生无法自动合并的冲突，脚本会**中止且不修改** `vendor/muse2api`。脚本只依赖 bash、curl、tar 和 git。
+
+合并后请先跑测试再重建：
+
+```bash
+pytest -q
+python vendor/muse2api/tests/test_video_late_attachment.py
+python vendor/muse2api/tests/test_chat_turn_stream.py
+docker compose up -d --build
+```
+
+不要直接用上游原版文件覆盖 `vendor/muse2api`（会丢失本地补丁导致端口 18610、视频误判或对话截断等问题复发）。Compose 中设置了 `MUSE2API_MANAGED_DEPLOYMENT=1`，管理面板不会尝试在容器内自更新；升级应在宿主机通过重建镜像完成。
 
 ### 备份与恢复
 
@@ -580,7 +589,7 @@ muse2api_bot/
   submission.py     # 任务确认与提交辅助
 tests/              # 单元测试
 cookie-inbox/       # 本地 Cookie 投放目录（Compose 只读挂载；默认已忽略）
-vendor/muse2api/    # 内置 Muse2API v1.6.18（MIT）
+vendor/muse2api/    # 内置 Muse2API v1.6.20（MIT）
 scripts/            # 一键部署、上游同步
 docker-compose.yml  # 一键启动 API + Bot
 Dockerfile          # Bot 镜像

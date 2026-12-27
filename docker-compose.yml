@@ -11,10 +11,10 @@ services:
     build:
       context: ./vendor/muse2api
       args:
-        BUILD_SHA: v1.6.19
+        BUILD_SHA: v1.6.20
         PYTHON_BASE: ${MUSE2API_PYTHON_BASE:-python:3.11-slim-bookworm}
         APT_MIRROR: ${APT_MIRROR:-}
-    image: muse2api:1.6.19
+    image: muse2api:1.6.20
     restart: unless-stopped
     init: true
     shm_size: "2gb"
@@ -26,6 +26,7 @@ services:
       MUSE2API_CONCURRENCY: ${MUSE2API_CONCURRENCY:-2}
       MUSE2API_IMAGE_TIMEOUT: ${MUSE2API_IMAGE_TIMEOUT:-240}
       MUSE2API_VIDEO_TIMEOUT: ${MUSE2API_VIDEO_TIMEOUT:-600}
+      MUSE2API_FIRST_NAV_WAIT: ${MUSE2API_FIRST_NAV_WAIT:-12}
       MUSE2API_CHAT_TIMEOUT: ${MUSE2API_CHAT_TIMEOUT:-600}
       MUSE2API_DELIVERY_RETRIES: ${MUSE2API_DELIVERY_RETRIES:-1}
       GITHUB_PROXY_PREFIX: ${GITHUB_PROXY_PREFIX:-}

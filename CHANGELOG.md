@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Update bundled Muse2API from official **v1.6.19** to **v1.6.20** (official tag
+  only, not unreleased `main` commits). Includes multi-reference viewer image
+  isolation (#100), single-image `[图1]`/`@Image1` legend and direct-output rules,
+  fair video account rotation and real `weekly_reset` cooldowns (#101/#102),
+  `video_daily_budget_exhausted` error recognition, duration-tiered video
+  timeouts and `MUSE2API_FIRST_NAV_WAIT` (default 12s). Re-applied all local
+  patches (port parameterisation, video acknowledgement/bubble disappearance
+  guards, multi-stage chat/search/preface waiting, snapshot replacement, link &
+  numbered-list extraction) via 3-way merge; verified 171 Bot tests plus upstream
+  regression scripts including real-browser viewer tests.
+- Rewrite `scripts/update-upstream.sh` to perform a non-destructive 3-way merge
+  that preserves local patches and aborts without touching `vendor/` on
+  conflicts (previously it replaced `vendor/muse2api` wholesale and erased local
+  fixes).
+
 - Clean up Telegram formatting for Muse answers: unwrap Muse redirect wrappers
   (`https://muse.ai/...?u=…`) to the real target URL, restore `1. 2. 3.` numbers
   and bullets dropped from `<ol>/<ul>` markers, and put a blank line between
