@@ -447,6 +447,35 @@ async def test_queue_test_dedupes_and_ignores_unchanged(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_folder_deleted_cookie_not_resurrected_until_changed(tmp_path: Path) -> None:
+    service, client, db = await make_live_service(tmp_path, {})
+    folder = service.settings.cookie_dir
+    folder.mkdir(parents=True, exist_ok=True)
+    f = folder / "main.txt"
+    f.write_text("hatch_sess=dead1; hatch_vml=v1", encoding="utf-8")
+
+    s1 = await service.scan_folder()
+    assert s1.added == 1 and len(client.accounts) == 1
+    aid = client.accounts[0]["id"]
+
+    # User deletes the account via Bot; simulate removal from pool + tombstone.
+    client.accounts.clear()
+    await db.mark_cookie_import_deleted(aid)
+
+    # Unchanged file in folder must NOT be re-imported on periodic scan.
+    s2 = await service.scan_folder()
+    assert s2.added == 0 and len(client.accounts) == 0
+
+    # Updating the file content imports fresh cookies again.
+    f.write_text("hatch_sess=dead2; hatch_vml=v2", encoding="utf-8")
+    s3 = await service.scan_folder()
+    assert s3.added == 1 and len(client.accounts) == 1
+    assert client.accounts[0]["cookies"]["hatch_sess"] == "dead2"
+    await service.close()
+    await db.close()
+
+
+@pytest.mark.asyncio
 async def test_cookies_test_command_reports_valid_and_invalid(tmp_path: Path, monkeypatch) -> None:
     from datetime import datetime
     from types import SimpleNamespace

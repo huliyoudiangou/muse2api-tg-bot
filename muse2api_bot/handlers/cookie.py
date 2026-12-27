@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import logging
+import secrets
+import time
 from datetime import datetime
 
-from aiogram import Bot, Router
+from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import BaseFilter, Command, CommandObject
-from aiogram.types import Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from ..config import Settings
 from ..cookie_import import (
@@ -126,6 +128,58 @@ def _format_test_results(results: list[CookieTestResult], total: int | None = No
     return truncate("\n".join(lines), 3900)
 
 
+def _is_invalid_account(account: dict) -> bool:
+    """Only explicitly failed sessions count as invalid for cleanup."""
+    return account.get("ok") is False
+
+
+def _account_status_text(account: dict) -> str:
+    ok = account.get("ok")
+    if ok is False:
+        return "❌ 已确认失效" + ("（已停用）" if account.get("enabled") is False else "")
+    if account.get("enabled") is False:
+        return "⛔ 已禁用"
+    if ok is True:
+        return "✅ 已测试通过"
+    return "⏳ 未确认/未测试"
+
+
+def _account_brief(account: dict) -> str:
+    label = sanitize_label(account.get("label") or account.get("id") or "?")
+    account_id = str(account.get("id") or "?")
+    count = account.get("cookie_count", "?")
+    return f"{label}（ID: {account_id}，Cookie {count} 条，{_account_status_text(account)}）"
+
+
+def _empty_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[])
+
+
+def _confirm_text(targets: list[dict]) -> str:
+    lines = [
+        "⚠️ 二次确认：删除 Cookie 账号",
+        "",
+        f"以下 {len(targets)} 个账号将从 Muse2API 账号池中永久删除：",
+        "",
+    ]
+    for account in targets[:20]:
+        lines.append(f"• {_account_brief(account)}")
+    if len(targets) > 20:
+        lines.append(f"… 另有 {len(targets) - 20} 个")
+    lines.extend(
+        [
+            "",
+            "说明：",
+            "• 只会删除上面列出的这些账号，不影响其他正常账号。",
+            "• 不会删除宿主机 Cookie 文件夹里的源文件；文件夹内未变化的已删文件不会自动重导。",
+            "• 如要重新导入，请修改源文件内容或私聊重发 Cookie。",
+            "",
+            "确认删除请点击【✅ 确认删除】按钮，否则点【❌ 取消】。",
+        ]
+    )
+    return truncate("\n".join(lines), 3900)
+
+
 def _make_test_notifier(bot: Bot, chat_id: int):
     async def _notify(results: list[CookieTestResult]) -> None:
         await bot.send_message(chat_id=chat_id, text=_format_test_results(results, final=True))
@@ -160,6 +214,59 @@ def build_cookie_router(
     importer: CookieImportService,
 ) -> Router:
     router = Router(name="cookie")
+    pending_selections: dict[str, tuple[float, list[str]]] = {}
+    pending_ttl = 600
+
+    def _store_selection(ids: list[str]) -> str:
+        now = time.time()
+        for key in [k for k, (ts, _) in pending_selections.items() if now - ts > pending_ttl]:
+            pending_selections.pop(key, None)
+        token = secrets.token_hex(4)
+        pending_selections[token] = (now, list(dict.fromkeys(ids)))
+        return token
+
+    def _get_selection(token: str, *, pop: bool = False) -> list[str] | None:
+        entry = pending_selections.pop(token, None) if pop else pending_selections.get(token)
+        if not entry:
+            return None
+        ts, ids = entry
+        if time.time() - ts > pending_ttl:
+            return None
+        return list(ids)
+
+    def _confirm_kb(token: str) -> InlineKeyboardMarkup:
+        return InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="✅ 确认删除", callback_data=f"ck:c:{token}")],
+                [InlineKeyboardButton(text="❌ 取消", callback_data=f"ck:x:{token}")],
+            ]
+        )
+
+    def _status_kb(accounts: list[dict]) -> InlineKeyboardMarkup | None:
+        invalid = [a for a in accounts if _is_invalid_account(a)][:10]
+        if not invalid:
+            return None
+        rows: list[list[InlineKeyboardButton]] = [
+            [
+                InlineKeyboardButton(
+                    text=f"🗑 清理全部失效 Cookie（{len(invalid)} 个）",
+                    callback_data="ck:p:curinvalid",
+                )
+            ]
+        ]
+        for account in invalid:
+            aid = str(account.get("id") or "")
+            label = sanitize_label(account.get("label") or aid)[:18]
+            if aid:
+                rows.append(
+                    [
+                        InlineKeyboardButton(
+                            text=f"🗑 删除失效：{label} ({aid[:6]})",
+                            callback_data=f"ck:one:{aid}",
+                        )
+                    ]
+                )
+        return InlineKeyboardMarkup(inline_keyboard=rows)
 
     async def _require_private(message: Message) -> bool:
         if message.chat.type != "private":
@@ -220,10 +327,80 @@ def build_cookie_router(
                 account_ids=[str(acc.get("id") or "") for acc in targets],
                 on_progress=_progress,
             )
+            failed_ids = [r.account_id for r in results if r.status == "invalid"]
+            result_kb = None
+            if failed_ids:
+                result_kb = InlineKeyboardMarkup(
+                    inline_keyboard=[
+                        [
+                            InlineKeyboardButton(
+                                text=f"🗑 清理本次失效的 Cookie（{len(failed_ids)} 个）",
+                                callback_data=f"ck:p:{_store_selection(failed_ids)}",
+                            )
+                        ]
+                    ]
+                )
             try:
-                await progress_msg.edit_text(_format_test_results(results, len(targets), final=True))
+                await progress_msg.edit_text(
+                    _format_test_results(results, len(targets), final=True),
+                    reply_markup=result_kb or _empty_kb(),
+                )
             except TelegramAPIError:
-                await message.answer(_format_test_results(results, len(targets), final=True))
+                await message.answer(_format_test_results(results, len(targets), final=True), reply_markup=result_kb)
+            return
+
+        if first_token in {"clear", "clean", "清理", "清理失效"}:
+            try:
+                accounts = await client.list_accounts()
+            except MuseAPIError as exc:
+                await message.answer(f"❌ 读取账号池失败：{exc.user_message()}")
+                return
+            invalid = [a for a in accounts if _is_invalid_account(a)]
+            if not invalid:
+                await message.answer(
+                    "当前没有已确认失效的 Cookie 账号（未测试/网络超时不算失效）。\n"
+                    "可先发送 /cookies test 实测，再清理确认失效的账号。"
+                )
+                return
+            ids = [str(a.get("id")) for a in invalid if a.get("id")]
+            await message.answer(_confirm_text(invalid), reply_markup=_confirm_kb(_store_selection(ids)))
+            return
+
+        if first_token in {"del", "delete", "rm", "删除"}:
+            target_arg = sanitize_label(raw_args.split(None, 1)[1]) if len(raw_args.split(None, 1)) > 1 else ""
+            try:
+                accounts = await client.list_accounts()
+            except MuseAPIError as exc:
+                await message.answer(f"❌ 读取账号池失败：{exc.user_message()}")
+                return
+            if not target_arg:
+                rows = [
+                    [
+                        InlineKeyboardButton(
+                            text=f"🗑 {sanitize_label(a.get('label') or '?')[:20]} ({str(a.get('id') or '')[:6]})",
+                            callback_data=f"ck:one:{a.get('id')}",
+                        )
+                    ]
+                    for a in accounts[:15]
+                    if a.get("id")
+                ]
+                kb = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+                await message.answer(
+                    "请选择要删除的账号（点击后弹出二次确认），或直接发送 /cookies del 标签名：",
+                    reply_markup=kb,
+                )
+                return
+            matches = [
+                a
+                for a in accounts
+                if str(a.get("label") or "").lower() == target_arg.lower()
+                or str(a.get("id") or "").startswith(target_arg)
+            ]
+            if not matches:
+                await message.answer(f"没有找到标签或 ID 匹配「{target_arg}」的账号。")
+                return
+            ids = [str(a.get("id")) for a in matches if a.get("id")]
+            await message.answer(_confirm_text(matches), reply_markup=_confirm_kb(_store_selection(ids)))
             return
 
         if args in {"scan", "扫描", "重新扫描"}:
@@ -283,15 +460,7 @@ def build_cookie_router(
             for account in accounts[:MAX_ACCOUNTS]:
                 label = sanitize_label(account.get("label") or account.get("id") or "?")
                 account_id = str(account.get("id") or "?")
-                ok = account.get("ok")
-                if account.get("enabled") is False:
-                    ok_text = "⛔ 已禁用"
-                elif ok is True:
-                    ok_text = "✅ 已测试通过"
-                elif ok is False:
-                    ok_text = "❌ 测试失败"
-                else:
-                    ok_text = "⏳ 未测试"
+                ok_text = _account_status_text(account)
                 essential = "核心齐全" if account.get("essential_ok") else "缺少核心 Cookie"
                 expires = _format_timestamp(account.get("expires_at"))
                 lines.append(f"• {label}（{account_id}）：{ok_text}，{essential}，有效期至 {expires}")
@@ -309,9 +478,130 @@ def build_cookie_router(
                 "• 私聊发送文件或 Cookie 字符串可直接导入",
                 "• 文件名（去掉扩展名）就是账号标签；同一个标签再次导入会更新同一个账号",
                 "• /cookies test [标签] 实测 Cookie 是否有效（失效会自动停用，发新 Cookie 会自动启用）",
+                "• /cookies clear 弹按钮二次确认后清理失效 Cookie；/cookies del 标签 删除指定账号",
             ]
         )
-        await message.answer(truncate("\n".join(lines), 4000))
+        await message.answer(
+            truncate("\n".join(lines), 4000),
+            reply_markup=_status_kb(accounts) if accounts else None,
+        )
+
+    @router.callback_query(F.data.startswith("ck:"))
+    async def cookie_delete_callback(callback: CallbackQuery) -> None:
+        if (
+            callback.message is None
+            or callback.message.chat.type != "private"
+            or not settings.is_cookie_admin(callback.from_user.id)
+        ):
+            await callback.answer("只有 Cookie 管理员可在私聊操作。", show_alert=True)
+            return
+
+        body = (callback.data or "")[3:]
+        action, _, token = body.partition(":")
+
+        async def _safe_edit(text: str, kb: InlineKeyboardMarkup | None = None) -> None:
+            try:
+                await callback.message.edit_text(text, reply_markup=kb or _empty_kb())
+            except TelegramAPIError as exc:
+                logger.debug("Could not edit cookie confirmation message: %s", exc)
+
+        if action == "x":
+            _get_selection(token, pop=True)
+            await _safe_edit("已取消删除，未改动任何 Cookie 账号。")
+            await callback.answer("已取消")
+            return
+
+        async def _show_confirm(ids: list[str] | None = None, from_token: str = "") -> None:
+            if from_token:
+                stored = _get_selection(from_token)
+                if stored is None:
+                    await _safe_edit("该操作已过期，请重新发送 /cookies clear 或 /cookies del。")
+                    return
+                ids = stored
+            if not ids:
+                await _safe_edit("没有需要删除的目标账号。")
+                return
+            try:
+                accounts = await client.list_accounts()
+            except MuseAPIError as exc:
+                await _safe_edit(f"❌ 读取账号池失败：{exc.user_message()}")
+                return
+            wanted = set(ids)
+            targets = [a for a in accounts if str(a.get("id") or "") in wanted]
+            if not targets:
+                await _safe_edit("目标账号已不在账号池中，无需删除。")
+                return
+            ordered_ids = [str(a.get("id")) for a in targets]
+            await _safe_edit(_confirm_text(targets), _confirm_kb(_store_selection(ordered_ids)))
+
+        if action == "one":
+            await _show_confirm(ids=[token])
+            await callback.answer()
+            return
+
+        if action == "p":
+            if token == "curinvalid":
+                try:
+                    accounts = await client.list_accounts()
+                except MuseAPIError:
+                    await callback.answer("读取账号池失败，请稍后再试。", show_alert=True)
+                    return
+                ids = [str(a.get("id")) for a in accounts if _is_invalid_account(a) and a.get("id")]
+                await _show_confirm(ids=ids)
+            else:
+                await _show_confirm(from_token=token)
+            await callback.answer()
+            return
+
+        if action == "c":
+            ids = _get_selection(token, pop=True)
+            if ids is None:
+                await callback.answer("该确认已过期或已执行，请重新发起删除。", show_alert=True)
+                return
+            try:
+                accounts = await client.list_accounts()
+            except MuseAPIError as exc:
+                await _safe_edit(f"❌ 删除前读取账号池失败：{exc.user_message()}")
+                await callback.answer("操作失败")
+                return
+            targets = [a for a in accounts if str(a.get("id") or "") in set(ids)]
+            if not targets:
+                await _safe_edit("这些账号已不在账号池中，未做任何其他修改。")
+                await callback.answer("无需删除")
+                return
+
+            deleted_lines: list[str] = []
+            failed_lines: list[str] = []
+            for account in targets:
+                aid = str(account.get("id") or "")
+                label = sanitize_label(account.get("label") or aid)
+                try:
+                    await client.delete_account(aid)
+                except MuseAPIError as exc:
+                    if exc.status_code == 404:
+                        await db.mark_cookie_import_deleted(aid)
+                        deleted_lines.append(f"{label}（{aid}，账号本已不存在）")
+                    else:
+                        failed_lines.append(f"{label}（{aid}）：{exc.user_message()}")
+                except Exception as exc:  # noqa: BLE001
+                    failed_lines.append(f"{label}（{aid}）：{type(exc).__name__}")
+                else:
+                    await db.mark_cookie_import_deleted(aid)
+                    deleted_lines.append(f"{label}（ID: {aid}）")
+
+            lines: list[str] = []
+            if deleted_lines:
+                lines.append(f"✅ 已删除 {len(deleted_lines)} 个 Cookie 账号：")
+                lines.extend(f"• {line}" for line in deleted_lines)
+            if failed_lines:
+                lines.append("")
+                lines.append(f"⚠️ {len(failed_lines)} 个删除失败：")
+                lines.extend(f"• {line}" for line in failed_lines)
+            await _safe_edit(truncate("\n".join(lines), 3900))
+            await callback.answer("处理完成")
+            return
+
+        await callback.answer()
 
     @router.message(CookieTextFilter())
     async def cookie_text_message(message: Message, bot: Bot) -> None:

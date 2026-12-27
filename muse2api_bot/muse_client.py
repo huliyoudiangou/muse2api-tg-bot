@@ -358,6 +358,17 @@ class MuseClient:
             raise MuseAPIError("Muse2API 更新账号 Cookie 未返回成功", detail=str(data)[:500])
         return data
 
+    async def delete_account(self, account_id: str) -> dict[str, Any]:
+        data = await self._request_json(
+            "DELETE",
+            f"/admin/accounts/{account_id}",
+            retries=0,
+            timeout=30.0,
+        )
+        if not isinstance(data, dict):
+            raise MuseAPIError("Muse2API 删除账号返回异常")
+        return data
+
     async def set_account_enabled(self, account_id: str, enabled: bool) -> dict[str, Any]:
         data = await self._request_json(
             "PATCH",

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Add button-confirmed cookie account deletion: `/cookies clear` (only confirmed
+  invalid accounts, never unconfirmed ones), `/cookies del <label|id>` (specific
+  accounts), per-account/cleanup buttons under `/cookies`, and a cleanup button on
+  `/cookies test` results. Confirmation cards name each target account's label,
+  full account ID and cookie count. Tokens are single-use with a 10-minute TTL,
+  restricted to the Cookie admin in private chat. Deleted folder imports leave a
+  hash tombstone so unchanged source files are not auto-reimported by periodic
+  scans. Registered the cookie router before the menu catch-all so buttons work.
+
 - Add real cookie session validation: imported or updated cookies are tested in
   the background against muse.ai via Muse2API's browser check (non-blocking for
   bot startup and Telegram replies), plus manual `/cookies test [标签]` with live

@@ -195,6 +195,23 @@ async def test_set_account_enabled_patches_admin_endpoint() -> None:
 
 
 @pytest.mark.asyncio
+async def test_delete_account_calls_delete_endpoint() -> None:
+    seen: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path))
+        return httpx.Response(200, json={"deleted": True, "id": "abc"})
+
+    client = make_client(handler)
+    try:
+        res = await client.delete_account("abc")
+        assert res["deleted"] is True
+    finally:
+        await client.close()
+    assert seen == [("DELETE", "/admin/accounts/abc")]
+
+
+@pytest.mark.asyncio
 async def test_stream_chat_parses_sse() -> None:
     sse = (
         b'data: {"choices":[{"delta":{"content":"\xe4\xbd\xa0"}}]}\n\n'

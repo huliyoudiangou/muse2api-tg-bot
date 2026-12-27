@@ -359,6 +359,19 @@ class Database:
         )
         await self.connection.commit()
 
+    async def mark_cookie_import_deleted(self, account_id: str) -> int:
+        """Mark tracked imports for an account as deleted (tombstone).
+
+        Empty account_id with preserved cookie_hash prevents unchanged drop-folder
+        files from being auto-imported again on the next periodic scan.
+        """
+        cursor = await self.connection.execute(
+            "UPDATE cookie_imports SET account_id = '', updated_at = ? WHERE account_id = ?",
+            (time.time(), account_id),
+        )
+        await self.connection.commit()
+        return max(0, cursor.rowcount or 0)
+
     async def list_cookie_imports(self) -> list[dict[str, Any]]:
         cursor = await self.connection.execute(
             "SELECT source, label, account_id, cookie_hash, updated_at FROM cookie_imports ORDER BY updated_at DESC"

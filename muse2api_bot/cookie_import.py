@@ -532,6 +532,17 @@ class CookieImportService:
 
         digest = cookie_hash(cookies)
         record = await self.db.get_cookie_import(source, label)
+        if (
+            record
+            and not str(record.get("account_id") or "")
+            and source == FOLDER_SOURCE
+            and record.get("cookie_hash") == digest
+        ):
+            return ImportOutcome(
+                action="skipped",
+                label=label,
+                message="账号已被手动删除，源文件未变化，不自动重新导入（修改文件内容或私聊重发可重新导入）",
+            )
         existing = None
         if record:
             existing = accounts_by_id.get(str(record.get("account_id") or ""))

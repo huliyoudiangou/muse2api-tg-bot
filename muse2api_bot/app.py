@@ -246,9 +246,11 @@ async def run() -> None:
                 bot_id=me.id,
             )
         )
+        # Cookie router is registered before common router so its specific `ck:`
+        # callback buttons are not swallowed by the menu catch-all callback.
+        dp.include_router(build_cookie_router(settings, db, client, cookie_service))
         dp.include_router(build_common_router(settings, db, client, limiter=limiter))
         dp.include_router(build_generation_router(settings, db, manager))
-        dp.include_router(build_cookie_router(settings, db, client, cookie_service))
         media_router, collector = build_media_router(
             settings,
             db,

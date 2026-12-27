@@ -221,6 +221,8 @@ def build_common_router(
         chat_id = int(callback.message.chat.id)
         thread_id = int(callback.message.message_thread_id or 0)
         data = callback.data or ""
+        if data.startswith("ck:"):
+            return
 
         if data == "menu:close":
             await callback.answer()
