@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Add real cookie session validation: imported or updated cookies are tested in
+  the background against muse.ai via Muse2API's browser check (non-blocking for
+  bot startup and Telegram replies), plus manual `/cookies test [标签]` with live
+  progress. Results distinguish `valid`, auth `invalid` (auto-disabled from
+  scheduling; auto re-enabled on fresh cookie import), and `unconfirmed`
+  (network/timeout errors never disable accounts). Periodic folder scans only
+  test added/updated cookies, never `unchanged` ones. Controlled by
+  `COOKIE_TEST_ON_IMPORT` and `COOKIE_DISABLE_INVALID`.
+
 - Update bundled Muse2API from official **v1.6.19** to **v1.6.20** (official tag
   only, not unreleased `main` commits). Includes multi-reference viewer image
   isolation (#100), single-image `[图1]`/`@Image1` legend and direct-output rules,

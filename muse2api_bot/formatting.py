@@ -184,7 +184,8 @@ def format_help(*, allowed_user_ids_count: int, max_history: int, max_concurrent
         "<b>群聊与权限</b>\n"
         "• 在获准使用的群中发送 <code>/ask 问题</code>、@Bot 或回复 Bot。对话历史按成员分开，回复全群可见。\n"
         "• 群内的系统提示词、设置、清空全群上下文、任务列表和状态仅限授权管理员操作。\n"
-        "• <code>/cookies</code> 等账号管理操作只允许指定管理员私聊使用，切勿在群里发送 Cookie。\n"
+        "• <code>/cookies</code> 等账号管理操作只允许指定管理员私聊使用，切勿在群里发送 Cookie；"
+        "<code>/cookies test</code> 可实测 Cookie 有效性。\n"
         f"• 问答、看图、生图和视频共用 {max_concurrent_tasks} 个并发名额。\n\n"
         f"{auth_note}"
     )

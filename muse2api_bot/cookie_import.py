@@ -12,7 +12,7 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -60,6 +60,19 @@ class ImportOutcome:
     cookie_count: int = 0
     message: str = ""
     warning: str = ""
+
+
+@dataclass(slots=True)
+class CookieTestResult:
+    label: str
+    account_id: str
+    status: str  # valid | invalid | unconfirmed
+    message: str = ""
+    disabled: bool = False
+
+
+TestProgressCallback = Callable[[list[CookieTestResult], int], Awaitable[None]]
+TestNotifyCallback = Callable[[list[CookieTestResult]], Awaitable[None]]
 
 
 @dataclass(slots=True)
@@ -280,7 +293,19 @@ class CookieImportService:
         self.db = db
         self.client = client
         self._lock = asyncio.Lock()
+        self._test_lock = asyncio.Lock()
+        self._test_tasks: set[asyncio.Task[None]] = set()
+        self._queued_test_ids: set[str] = set()
         self._last_scan: ScanSummary | None = None
+
+    async def close(self) -> None:
+        tasks = list(self._test_tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._test_tasks.clear()
+        self._queued_test_ids.clear()
 
     @property
     def last_scan(self) -> ScanSummary | None:
@@ -530,6 +555,11 @@ class CookieImportService:
                 cookies=cookies,
                 expires=account.expires,
             )
+            # A previously disabled (e.g. auth-failed) account gets a fresh chance
+            # when new cookies are uploaded for it.
+            if existing.get("enabled") is False:
+                await self.client.set_account_enabled(account_id, True)
+                existing = {**existing, "enabled": True, "ok": None}
             await self.db.upsert_cookie_import(
                 source=source,
                 label=label,
@@ -574,6 +604,118 @@ class CookieImportService:
             message="已导入新账号",
             warning=warning,
         )
+
+    async def test_accounts(
+        self,
+        *,
+        account_ids: list[str] | None = None,
+        labels: list[str] | None = None,
+        disable_invalid: bool | None = None,
+        on_progress: TestProgressCallback | None = None,
+    ) -> list[CookieTestResult]:
+        """Live-test cookies against muse.ai via Muse2API, one browser session at a time.
+
+        Only explicit auth failures are classified ``invalid`` and optionally
+        disabled. Network/timeouts are ``unconfirmed`` and never disable a
+        previously working account.
+        """
+        should_disable = self.settings.cookie_disable_invalid if disable_invalid is None else disable_invalid
+        timeout = float(self.settings.cookie_test_timeout_seconds)
+        async with self._test_lock:
+            all_accounts = await self.client.list_accounts()
+            wanted_ids = set(account_ids) if account_ids is not None else None
+            wanted_labels = {label.lower() for label in labels} if labels is not None else None
+            targets = []
+            for acc in all_accounts:
+                aid = str(acc.get("id") or "")
+                label = sanitize_label(acc.get("label") or aid) or aid
+                if wanted_ids is not None and aid not in wanted_ids:
+                    continue
+                if wanted_labels is not None and label.lower() not in wanted_labels:
+                    continue
+                if not aid or not acc.get("cookie_count", 1):
+                    continue
+                targets.append((aid, label))
+
+            results: list[CookieTestResult] = []
+            for aid, label in targets:
+                try:
+                    raw = await self.client.test_account(aid, timeout=timeout)
+                except MuseAPIError as exc:
+                    results.append(CookieTestResult(label, aid, "unconfirmed", exc.user_message()))
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Cookie live test failed unexpectedly for %s: %s", aid, type(exc).__name__)
+                    results.append(CookieTestResult(label, aid, "unconfirmed", "测试请求异常（网络/超时），未判定失效"))
+                else:
+                    category = str(raw.get("category") or "")
+                    if category not in {"valid", "invalid", "unconfirmed"}:
+                        category = "valid" if raw.get("ok") is True else "unconfirmed"
+                    message = str(raw.get("message") or "")
+                    disabled = False
+                    if category == "invalid" and should_disable:
+                        try:
+                            await self.client.set_account_enabled(aid, False)
+                            disabled = True
+                        except MuseAPIError as exc:
+                            logger.warning("Could not disable invalid cookie account %s: %s", aid, exc)
+                    results.append(CookieTestResult(label, aid, category, message, disabled))
+                if on_progress is not None:
+                    try:
+                        await on_progress(list(results), len(targets))
+                    except Exception:  # noqa: BLE001 - progress display is best effort
+                        pass
+            return results
+
+    def queue_test(
+        self,
+        outcomes: list[ImportOutcome],
+        *,
+        notify: TestNotifyCallback | None = None,
+    ) -> int:
+        """Queue background validation for newly added/updated accounts (deduplicated).
+
+        ``unchanged`` outcomes are deliberately excluded so periodic folder scans
+        never re-test dead cookies every minute.
+        """
+        ids: list[str] = []
+        for item in outcomes:
+            if item.action not in {"added", "updated"} or not item.account_id:
+                continue
+            if item.account_id in self._queued_test_ids or item.account_id in ids:
+                continue
+            ids.append(item.account_id)
+        if not ids:
+            return 0
+        self._queued_test_ids.update(ids)
+        task = asyncio.create_task(self._run_queued_tests(ids, notify), name="cookie-auto-test")
+        self._test_tasks.add(task)
+        task.add_done_callback(self._test_tasks.discard)
+        return len(ids)
+
+    async def _run_queued_tests(self, ids: list[str], notify: TestNotifyCallback | None) -> None:
+        try:
+            results = await self.test_accounts(account_ids=ids)
+            valid = sum(1 for r in results if r.status == "valid")
+            invalid = sum(1 for r in results if r.status == "invalid")
+            unconfirmed = sum(1 for r in results if r.status == "unconfirmed")
+            logger.info(
+                "Cookie live test finished: %s valid, %s invalid, %s unconfirmed",
+                valid,
+                invalid,
+                unconfirmed,
+            )
+            if notify is not None and results:
+                try:
+                    await notify(results)
+                except Exception:  # noqa: BLE001
+                    logger.warning("Could not send cookie test notification", exc_info=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Cookie background live test failed: %s", exc)
+        finally:
+            for aid in ids:
+                self._queued_test_ids.discard(aid)
 
     @staticmethod
     def _unique_label(value: str, seen: dict[str, int]) -> str:

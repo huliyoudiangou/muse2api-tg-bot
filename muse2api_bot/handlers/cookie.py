@@ -13,6 +13,7 @@ from aiogram.types import Message
 from ..config import Settings
 from ..cookie_import import (
     CookieImportService,
+    CookieTestResult,
     ImportOutcome,
     ScanSummary,
     looks_like_cookie_document,
@@ -95,6 +96,43 @@ def _format_outcomes(outcomes: list[ImportOutcome]) -> str:
     return truncate("\n".join(lines), 4000)
 
 
+def _format_test_results(results: list[CookieTestResult], total: int | None = None, *, final: bool = False) -> str:
+    if not results and not final:
+        return "🧪 正在准备会话测试…"
+    valid = sum(1 for r in results if r.status == "valid")
+    invalid = sum(1 for r in results if r.status == "invalid")
+    unconfirmed = sum(1 for r in results if r.status == "unconfirmed")
+    count_text = f"{len(results)}/{total}" if total is not None else str(len(results))
+    lines = [
+        ("🧪 Cookie 会话实测完成" if final else "🧪 Cookie 会话测试中") + f"（{count_text}）",
+        f"✅ 有效 {valid}，❌ 失效 {invalid}" + (f"，⚠️ 未确认 {unconfirmed}" if unconfirmed else ""),
+        "",
+    ]
+    for item in results[:MAX_ACCOUNTS]:
+        reason = truncate(item.message, 100) if item.message else ""
+        if item.status == "valid":
+            lines.append(f"✅ {item.label}：会话有效，可正常使用")
+        elif item.status == "invalid":
+            suffix = "（已自动停用；发新 Cookie 更新会自动重新启用）" if item.disabled else "（未自动停用）"
+            lines.append(f"❌ {item.label}：Cookie 已失效{suffix}")
+        else:
+            lines.append(f"⚠️ {item.label}：本次未确认（网络/超时，未按失效处理）")
+        if reason and item.status != "valid":
+            lines.append(f"   原因：{reason}")
+    if len(results) > MAX_ACCOUNTS:
+        lines.append(f"… 还有 {len(results) - MAX_ACCOUNTS} 个结果")
+    if not final:
+        lines.append("\n测试串行进行，每个账号约 10–40 秒…")
+    return truncate("\n".join(lines), 3900)
+
+
+def _make_test_notifier(bot: Bot, chat_id: int):
+    async def _notify(results: list[CookieTestResult]) -> None:
+        await bot.send_message(chat_id=chat_id, text=_format_test_results(results, final=True))
+
+    return _notify
+
+
 def _format_scan_summary(summary: ScanSummary) -> str:
     lines = [
         "📁 Cookie 文件夹扫描完成",
@@ -150,10 +188,44 @@ def build_cookie_router(
             await _delete_cookie_message(message)
 
     @router.message(Command("cookies", "cookie"))
-    async def cookies_command(message: Message, command: CommandObject) -> None:
+    async def cookies_command(message: Message, command: CommandObject, bot: Bot) -> None:
         if not await _require_private(message):
             return
-        args = (command.args or "").strip().lower()
+        raw_args = (command.args or "").strip()
+        args = raw_args.lower()
+        first_token = args.split(None, 1)[0] if args else ""
+        if first_token in {"test", "check", "测试", "检测"}:
+            label_arg = sanitize_label(raw_args.split(None, 1)[1]) if len(raw_args.split(None, 1)) > 1 else ""
+            try:
+                accounts = await client.list_accounts()
+            except MuseAPIError as exc:
+                await message.answer(f"❌ 读取账号池失败：{exc.user_message()}")
+                return
+            targets = [
+                acc for acc in accounts if not label_arg or str(acc.get("label") or "").lower() == label_arg.lower()
+            ]
+            if not targets:
+                hint = f"标签「{label_arg}」" if label_arg else "当前账号池"
+                await message.answer(f"没有找到{hint}下可测试的账号。")
+                return
+            progress_msg = await message.answer(f"🧪 开始测试 {len(targets)} 个账号会话…")
+
+            async def _progress(results: list[CookieTestResult], total: int) -> None:
+                try:
+                    await progress_msg.edit_text(_format_test_results(results, total))
+                except TelegramAPIError:
+                    pass
+
+            results = await importer.test_accounts(
+                account_ids=[str(acc.get("id") or "") for acc in targets],
+                on_progress=_progress,
+            )
+            try:
+                await progress_msg.edit_text(_format_test_results(results, len(targets), final=True))
+            except TelegramAPIError:
+                await message.answer(_format_test_results(results, len(targets), final=True))
+            return
+
         if args in {"scan", "扫描", "重新扫描"}:
             await message.answer("⏳ 正在扫描 Cookie 文件夹…")
             try:
@@ -163,6 +235,13 @@ def build_cookie_router(
                 await message.answer(f"❌ 扫描失败：{exc}")
                 return
             await message.answer(_format_scan_summary(summary))
+            if settings.cookie_test_on_import:
+                queued = importer.queue_test(
+                    summary.outcomes,
+                    notify=_make_test_notifier(bot, message.chat.id),
+                )
+                if queued:
+                    await message.answer(f"🧪 已排队后台实测 {queued} 个新导入/更新的 Cookie，完成后通知你。")
             return
 
         lines = [
@@ -229,12 +308,13 @@ def build_cookie_router(
                 "• /cookies scan 立即扫描文件夹",
                 "• 私聊发送文件或 Cookie 字符串可直接导入",
                 "• 文件名（去掉扩展名）就是账号标签；同一个标签再次导入会更新同一个账号",
+                "• /cookies test [标签] 实测 Cookie 是否有效（失效会自动停用，发新 Cookie 会自动启用）",
             ]
         )
         await message.answer(truncate("\n".join(lines), 4000))
 
     @router.message(CookieTextFilter())
-    async def cookie_text_message(message: Message) -> None:
+    async def cookie_text_message(message: Message, bot: Bot) -> None:
         if not await _require_private(message):
             return
         user_id = message.from_user.id if message.from_user else "unknown"
@@ -249,6 +329,10 @@ def build_cookie_router(
             await message.answer(f"❌ 导入失败：{exc}")
             return
         await _reply_outcomes(message, outcomes)
+        if settings.cookie_test_on_import:
+            queued = importer.queue_test(outcomes, notify=_make_test_notifier(bot, message.chat.id))
+            if queued:
+                await message.answer(f"🧪 已排队后台实测 {queued} 个 Cookie 会话（每个约 10–40 秒），完成后通知你。")
 
     @router.message(CookieDocumentFilter())
     async def cookie_document_message(message: Message, bot: Bot) -> None:
@@ -286,5 +370,9 @@ def build_cookie_router(
             await message.answer(f"❌ 导入失败：{exc}")
             return
         await _reply_outcomes(message, outcomes)
+        if settings.cookie_test_on_import:
+            queued = importer.queue_test(outcomes, notify=_make_test_notifier(bot, message.chat.id))
+            if queued:
+                await message.answer(f"🧪 已排队后台实测 {queued} 个 Cookie 会话（每个约 10–40 秒），完成后通知你。")
 
     return router

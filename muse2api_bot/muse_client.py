@@ -358,6 +358,18 @@ class MuseClient:
             raise MuseAPIError("Muse2API 更新账号 Cookie 未返回成功", detail=str(data)[:500])
         return data
 
+    async def set_account_enabled(self, account_id: str, enabled: bool) -> dict[str, Any]:
+        data = await self._request_json(
+            "PATCH",
+            f"/admin/accounts/{account_id}",
+            json_body={"enabled": bool(enabled)},
+            retries=0,
+            timeout=30.0,
+        )
+        if not isinstance(data, dict):
+            raise MuseAPIError("Muse2API 修改账号启停状态返回异常")
+        return data
+
     async def test_account(self, account_id: str, *, timeout: float = 300.0) -> dict[str, Any]:
         data = await self._request_json(
             "POST",

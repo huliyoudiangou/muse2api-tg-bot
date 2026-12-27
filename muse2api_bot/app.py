@@ -155,6 +155,7 @@ async def run() -> None:
     manager: JobManager | None = None
     collector = None
     cookie_task: asyncio.Task[None] | None = None
+    cookie_service: CookieImportService | None = None
     try:
         api_key = await _resolve_api_key(settings)
         client = MuseClient(settings.muse_api_base, api_key)
@@ -183,6 +184,13 @@ async def run() -> None:
             for error in cookie_summary.errors[:5]:
                 logger.warning("Cookie folder: %s", error)
             if cookie_summary.added or cookie_summary.updated:
+                if settings.cookie_test_on_import:
+                    queued = cookie_service.queue_test(cookie_summary.outcomes)
+                    if queued:
+                        logger.info(
+                            "Cookie session live test queued in background for %s account(s)",
+                            queued,
+                        )
                 try:
                     ready = await client.readyz()
                 except MuseAPIError as exc:
@@ -304,6 +312,8 @@ async def run() -> None:
         if cookie_task is not None:
             cookie_task.cancel()
             await asyncio.gather(cookie_task, return_exceptions=True)
+        if cookie_service is not None:
+            await cookie_service.close()
         if client is not None:
             await client.close()
         await db.close()

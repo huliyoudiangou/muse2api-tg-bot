@@ -168,6 +168,9 @@ class Settings:
     cookie_scan_interval_seconds: int = 60
     cookie_delete_message: bool = True
     cookie_max_file_kb: int = 256
+    cookie_test_on_import: bool = True
+    cookie_disable_invalid: bool = True
+    cookie_test_timeout_seconds: int = 180
     log_level: str = "INFO"
     max_history_messages: int = 40
     auto_intent: bool = True
@@ -371,6 +374,23 @@ class Settings:
             cookie_scan_interval_seconds=cookie_scan_interval_seconds,
             cookie_delete_message=cookie_delete_message,
             cookie_max_file_kb=cookie_max_file_kb,
+            cookie_test_on_import=_bool(
+                _first(env, "COOKIE_TEST_ON_IMPORT", default="true"),
+                "COOKIE_TEST_ON_IMPORT",
+                True,
+            ),
+            cookie_disable_invalid=_bool(
+                _first(env, "COOKIE_DISABLE_INVALID", default="true"),
+                "COOKIE_DISABLE_INVALID",
+                True,
+            ),
+            cookie_test_timeout_seconds=_int(
+                _first(env, "COOKIE_TEST_TIMEOUT_SECONDS", default="180"),
+                "COOKIE_TEST_TIMEOUT_SECONDS",
+                180,
+                minimum=60,
+                maximum=600,
+            ),
             log_level=log_level,
             max_history_messages=_int(
                 _first(env, "MAX_HISTORY_MESSAGES", "MAX_HISTORY", default="40"),

@@ -175,6 +175,26 @@ async def test_video_create_and_poll() -> None:
 
 
 @pytest.mark.asyncio
+async def test_set_account_enabled_patches_admin_endpoint() -> None:
+    seen: list[tuple[str, str, dict]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={"ok": True})
+
+    client = make_client(handler)
+    try:
+        await client.set_account_enabled("abc123", False)
+        await client.set_account_enabled("abc123", True)
+    finally:
+        await client.close()
+    assert seen == [
+        ("PATCH", "/admin/accounts/abc123", {"enabled": False}),
+        ("PATCH", "/admin/accounts/abc123", {"enabled": True}),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_stream_chat_parses_sse() -> None:
     sse = (
         b'data: {"choices":[{"delta":{"content":"\xe4\xbd\xa0"}}]}\n\n'

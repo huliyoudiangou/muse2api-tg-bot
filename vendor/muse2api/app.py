@@ -2901,15 +2901,15 @@ async def test_account(aid: str, _=Depends(auth)):
                 except Exception as exc:  # noqa: BLE001
                     quota_error = f"{type(exc).__name__}；额度缓存未更新"
                 store.mark(aid, True, "会话有效" + ("；额度读取失败" if quota_error else ""))
-                return {"ok": True, "message": "会话有效，可正常生成",
+                return {"ok": True, "category": "valid", "message": "会话有效，可正常生成",
                         "synced": synced, "quota": quota,
                         "quota_error": quota_error}
             except MuseAuthError as exc:
                 store.mark(aid, False, str(exc)[:200])
-                return {"ok": False, "message": str(exc)[:200]}
+                return {"ok": False, "category": "invalid", "message": str(exc)[:200]}
             except Exception as exc:  # noqa: BLE001
                 store.touch_keepalive(aid, None, f"测试未确认（保留账号状态）: {str(exc)[:200]}")
-                return {"ok": False, "message": str(exc)[:200]}
+                return {"ok": False, "category": "unconfirmed", "message": str(exc)[:200]}
 
     res = await asyncio.to_thread(_probe)
     if not res["ok"]:

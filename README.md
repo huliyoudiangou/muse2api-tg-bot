@@ -140,7 +140,20 @@ Bot 可以直接把 Cookie 导入 Muse2API 账号池，不必手工打开管理�
 - 也支持第一行 `# label: 名称`，或批量行 `标签 | cookie`。
 - 导入成功后默认删除含 Cookie 的 Telegram 消息（`COOKIE_DELETE_MESSAGE=true`），回复中只显示账号 ID、标签、Cookie 条数和状态，不显示 Cookie 值；不想删除可设为 `false`。
 - Cookie 相关操作（包括 `/cookies` 命令）仅支持私聊，且只允许 `COOKIE_ADMIN_USER_IDS` 中的用户（未设置时，仅当 `ALLOWED_USER_IDS` 只有一个 ID 才授权此人）；群聊不会处理 Cookie。这样群成员可以使用 Bot，但看不到账号标签，也不能用同名标签覆盖已有账号。文件夹扫描不依赖 Telegram 白名单，`ALLOWED_USER_IDS` 为空时启动/定时扫描仍会导入。
-- 同一个标签再次导入会更新已有账号，不会重复创建。
+- 同一个标签再次导入会更新已有账号，不会重复创建。若该账号之前因 Cookie 失效被自动停用，重新导入新 Cookie 会**自动重新启用**。
+
+**Cookie 有效性自动实测与停用**
+
+导入不等于 Cookie 还能用（只检查 `hatch_sess` 字段不能识别已过期会话）。开启 `COOKIE_TEST_ON_IMPORT=true`（默认）后：
+
+- 新导入或通过 Telegram 更新的 Cookie 会在**后台串行实测真实登录会话**（打开 Chromium 验证，每个约 10–40 秒）。导入回复和 Bot 启动都**不会被测试阻塞**。
+- 结果严格分三类：
+  - **✅ 会话有效**：可正常使用，上游同步续签 Cookie；
+  - **❌ 确认认证失效**：`COOKIE_DISABLE_INVALID=true`（默认）时**自动停用该账号**，避免生图/对话在兜底时继续调用死 Cookie；重发同名新 Cookie 会自动重新启用；
+  - **⚠️ 未确认（网络/超时/代理异常）**：**绝不按失效处理**，也不会停用原本正常的账号。
+- Telegram 发送或私聊 `/cookies scan` 导入完成后会在群里通知你实测结果；后台启动/定时文件夹扫描只写入容器日志并更新 `/cookies` 状态，不刷 Telegram 消息。
+- 文件夹定时扫描对内容未变化的文件**不会重复实测**。
+- 手动检测：Cookie 管理员私聊发送 `/cookies test`（测全部）或 `/cookies test 标签`（测指定账号），会实时显示进度。
 
 **查看状态**
 
@@ -352,6 +365,9 @@ TELEGRAM_LOCAL_MODE=true
 | `COOKIE_SCAN_INTERVAL_SECONDS` | `60` | 定时扫描间隔（秒）；`0` 只在启动时扫描 |
 | `COOKIE_DELETE_MESSAGE` | `true` | Telegram 导入成功后是否删除含 Cookie 的消息 |
 | `COOKIE_MAX_FILE_KB` | `256` | 单个 Cookie 文件大小上限（KB） |
+| `COOKIE_TEST_ON_IMPORT` | `true` | 新导入/更新的 Cookie 是否后台自动实测会话有效性 |
+| `COOKIE_DISABLE_INVALID` | `true` | 确认认证失效的账号是否自动停用（重新导入新 Cookie 自动启用） |
+| `COOKIE_TEST_TIMEOUT_SECONDS` | `180` | 单个账号实测会话超时（秒） |
 
 ### 队列与上游模型
 

@@ -123,6 +123,25 @@ def test_cookie_import_settings(tmp_path) -> None:
         Settings.from_env(minimal_env(COOKIE_MAX_FILE_KB="0"))
 
 
+def test_cookie_validation_settings() -> None:
+    default = Settings.from_env(minimal_env())
+    assert default.cookie_test_on_import is True
+    assert default.cookie_disable_invalid is True
+    assert default.cookie_test_timeout_seconds == 180
+    custom = Settings.from_env(
+        minimal_env(
+            COOKIE_TEST_ON_IMPORT="false",
+            COOKIE_DISABLE_INVALID="false",
+            COOKIE_TEST_TIMEOUT_SECONDS="90",
+        )
+    )
+    assert custom.cookie_test_on_import is False
+    assert custom.cookie_disable_invalid is False
+    assert custom.cookie_test_timeout_seconds == 90
+    with pytest.raises(ConfigError):
+        Settings.from_env(minimal_env(COOKIE_TEST_TIMEOUT_SECONDS="10"))
+
+
 def test_cookie_admins_and_group_settings() -> None:
     settings = Settings.from_env(minimal_env(ALLOWED_USER_IDS="1,2", COOKIE_ADMIN_USER_IDS="1"))
     assert settings.cookie_admin_ids == frozenset({1})
